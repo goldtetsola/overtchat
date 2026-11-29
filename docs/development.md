@@ -2439,6 +2439,37 @@ runtime and connector suites, typechecks, connector lint, and connector build
 alongside it. This prevents new broken rewind records; it does not migrate or
 repair sessions whose native transcript was already missing.
 
+## Deep Research validation
+
+Use Python 3.12 and `research/requirements.txt` for the private worker. Run its
+lifecycle tests without external models:
+
+```sh
+cd research
+python -m unittest discover -p 'test_*.py' -v
+```
+
+From the repository root, run the native driver, retrieval boundary and saved
+chat regression tests:
+
+```sh
+npm run test -w @overtchat/web -- lib/chat/research-model.test.ts lib/chat/research-config.test.ts app/api/internal/research/retrieve/route.test.ts app/api/chat/route.test.ts 'app/api/chat/[id]/stream/route.test.ts' 'app/api/chat/[id]/stream/cancel/route.test.ts' lib/db/chatTurns.test.ts
+npm run typecheck -w @overtchat/web
+npm run lint -w @overtchat/web
+npm run build -w @overtchat/web
+```
+
+For live validation, configure the services in [Deep Research](deploy.md#deep-research).
+Send a real `/research` question through `/api/chat` in a saved chat. Check that
+the trace shows successful deeper research, all four agreed model routes and
+efforts, readable original sources, a verification audit and two writer requests
+containing the full contract. Compare the worker's `report.md` with assistant
+text returned by `/api/chat/<chat-id>/messages`; they must match exactly.
+Also test Stop during startup, a duplicate request ID, another user's access,
+client disconnect/reconnect, `/research resume`, a worker restart, and retrieval
+failure. For fallback proof, distinguish attempted calls from usable recovered
+results. Keep prompts, sources, credentials and account details out of public logs.
+
 ## Windows backend development
 
 Production Windows deployment is in [Deploy](deploy.md#windows). On Windows,

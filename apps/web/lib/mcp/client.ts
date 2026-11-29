@@ -104,7 +104,7 @@ function stdioEnvironment(config: StdioMcpConfig): Record<string, string> {
   return { ...runtime, ...inherited, ...config.env };
 }
 
-function httpHeaders(config: StreamableHttpMcpConfig): Record<string, string> {
+export function httpHeaders(config: StreamableHttpMcpConfig): Record<string, string> {
   const headers = { ...config.headers };
   for (const [header, environmentName] of Object.entries(
     config.envHeaders ?? {},

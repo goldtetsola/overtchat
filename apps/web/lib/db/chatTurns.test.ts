@@ -51,6 +51,7 @@ raw.exec(`
     user_id TEXT NOT NULL,
     client_request_id TEXT NOT NULL,
     request_fingerprint TEXT NOT NULL,
+    research TEXT,
     status TEXT DEFAULT 'running' NOT NULL,
     error TEXT,
     response_message_id TEXT,

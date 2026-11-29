@@ -26,6 +26,12 @@ services:
       STT_URL: ${OVERTCHAT_STT_URL:-http://stt:5092}
       SANDBOX_URL: ${OVERTCHAT_SANDBOX_URL:-}
       SANDBOX_TOKEN: ${SANDBOX_TOKEN:-}
+      DEEP_RESEARCH_URL: ${DEEP_RESEARCH_URL:-}
+      DEEP_RESEARCH_TOKEN: ${DEEP_RESEARCH_TOKEN:-}
+      DEEP_RESEARCH_PLANNER_CONFIG_ID: ${DEEP_RESEARCH_PLANNER_CONFIG_ID:-}
+      DEEP_RESEARCH_RESEARCHER_CONFIG_ID: ${DEEP_RESEARCH_RESEARCHER_CONFIG_ID:-}
+      DEEP_RESEARCH_VERIFIER_CONFIG_ID: ${DEEP_RESEARCH_VERIFIER_CONFIG_ID:-}
+      DEEP_RESEARCH_WRITER_CONFIG_ID: ${DEEP_RESEARCH_WRITER_CONFIG_ID:-}
       DATABASE_URL: /app/data/chat.db
       REDIS_URL: redis://redis:6379
     extra_hosts:
@@ -43,6 +49,21 @@ services:
         required: false
       redis:
         condition: service_healthy
+
+  research:
+    build: ./research
+    restart: unless-stopped
+    profiles: [research]
+    environment:
+      RESEARCH_TOKEN: ${DEEP_RESEARCH_TOKEN:-}
+      RESEARCH_APP_URL: http://app:4717
+      SEARX_URL: http://searxng:8080
+      COMMUNICATION_CONTRACT_PATH: /config/COMMUNICATION_CONTRACT.md
+    volumes:
+      - overtchat-research:/data
+      - ${DEEP_RESEARCH_CONTRACT_PATH:-./research/COMMUNICATION_CONTRACT.md}:/config/COMMUNICATION_CONTRACT.md:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
 
   voice:
     image: ghcr.io/yoloyash/overtchat-voice:${VOICE_VERSION:-0.1.4}
@@ -209,6 +230,7 @@ networks:
     internal: true
 
 volumes:
+  overtchat-research:
   overtchat-data:
   overtchat-npm-cache:
   overtchat-stt-models:

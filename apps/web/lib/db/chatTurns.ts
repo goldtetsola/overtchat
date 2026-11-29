@@ -122,6 +122,7 @@ export function commitChatTurn({
   streamId,
   clientRequestId,
   requestFingerprint,
+  research,
   staleStreamId,
   voiceSessionId,
   truncateFromMessageId,
@@ -137,6 +138,7 @@ export function commitChatTurn({
   streamId: string;
   clientRequestId: string;
   requestFingerprint: string;
+  research?: typeof chatGenerations.$inferInsert.research;
   staleStreamId: string | null;
   voiceSessionId?: string;
   truncateFromMessageId?: string;
@@ -254,6 +256,7 @@ export function commitChatTurn({
         userId,
         clientRequestId,
         requestFingerprint,
+        research,
         status: "running",
         responseMessageId: continueMessage?.id ?? null,
       })
