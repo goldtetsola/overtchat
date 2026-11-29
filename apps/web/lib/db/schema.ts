@@ -518,6 +518,9 @@ export const chatGenerations = sqliteTable(
       .references(() => user.id, { onDelete: "cascade" }),
     clientRequestId: text("client_request_id").notNull(),
     requestFingerprint: text("request_fingerprint").notNull(),
+    research: text("research", { mode: "json" }).$type<
+      { mode: "new" } | { mode: "resume"; jobId: string }
+    >(),
     status: text("status", { enum: CHAT_GENERATION_STATUSES })
       .$type<ChatGenerationStatus>()
       .default("running")

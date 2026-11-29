@@ -126,6 +126,8 @@ import {
   createCodeExecutionTools,
 } from "@/lib/sandbox/tools";
 import { getModelConfig, modelConfigForUser } from "@/lib/db/modelConfigs";
+import { researchCommand } from "@/lib/chat/research-model";
+import { configuredResearchModel, controlResearchRequest } from "@/lib/chat/research-config";
 import { getProject } from "@/lib/db/projects";
 import { listProjectChatFiles } from "@/lib/db/project-files";
 import { getActivePersonalization } from "@/lib/db/personalization";
@@ -184,6 +186,8 @@ export interface ChatExecutionOptions {
   voiceSessionId?: string;
   /** Stops the generation, along with the Stop button's own controller. */
   signal?: AbortSignal;
+  /** Reattach the durable research producer to its existing saved generation. */
+  researchRecovery?: {streamId: string; jobId?: string};
   /**
    * A turn the server starts for the owner with nobody watching, such as a
    * scheduled task. The chat it creates takes this title, the alert that it
@@ -220,8 +224,10 @@ export async function runChat(
   const manualCompaction = action.type === "compact";
   const continuing = action.type === "continue";
   const requestFingerprint = chatRequestFingerprint(parsedRequest);
+  const incomingText = requestMessages.at(-1)?.parts.filter((part) => part.type === "text").map((part) => part.text).join("\n") ?? "";
+  const resumingResearch = action.type === "submit" && researchCommand(incomingText)?.toLowerCase() === "resume";
 
-  if (!temporary) {
+  if (!temporary && !options.researchRecovery) {
     const existingGeneration = await getChatGenerationByRequestId(
       userId,
       clientRequestId,
@@ -239,21 +245,29 @@ export async function runChat(
   // A per-user model runs on this user's own key and endpoint where set.
   const modelConfig =
     storedModelConfig && modelConfigForUser(storedModelConfig, userId);
-  if (!modelConfig || modelConfig.modelType === "image" || !modelConfig.enabled) {
+  if (!modelConfig || modelConfig.modelType === "image" || (!modelConfig.enabled && !resumingResearch && !options.researchRecovery)) {
     return new Response("Model config not found", { status: 404 });
   }
 
   const existingChat = temporary ? null : await getChat(chatId, userId);
+  if (options.researchRecovery && existingChat?.activeStreamId !== options.researchRecovery.streamId) {
+    return new Response(null, {status: 204});
+  }
   let staleStreamId: string | null = null;
-  if (existingChat?.activeStreamId) {
+  let resumeResearchJobId: string | undefined;
+  if (existingChat?.activeStreamId && !options.researchRecovery) {
     const activeGeneration = await getChatGeneration(
       existingChat.activeStreamId,
       userId,
     );
-    if (
-      cancelRegistry.has(existingChat.activeStreamId) ||
-      activeGeneration?.status === "running"
-    ) {
+    const inProcess = cancelRegistry.has(existingChat.activeStreamId);
+    const recoverable = !inProcess && resumingResearch && activeGeneration
+      ? activeGeneration.research?.mode === "resume"
+        ? {id: activeGeneration.research.jobId}
+        : await controlResearchRequest({userId, chatId, requestId: activeGeneration.clientRequestId})
+      : null;
+    if (recoverable?.id) resumeResearchJobId = recoverable.id;
+    if (inProcess || (activeGeneration?.status === "running" && !recoverable)) {
       return new Response("Stream already in progress for this chat", {
         status: 409,
       });
@@ -281,7 +295,11 @@ export async function runChat(
   let messages = requestMessages;
   let truncateFromMessageId: string | undefined;
   let persistUserMessage = action.type === "submit" || action.type === "retry";
-  if (existingChat) {
+  if (existingChat && options.researchRecovery) {
+    if (existingChat.activeStreamId !== options.researchRecovery.streamId) return new Response(null, {status: 204});
+    messages = await getMessages(chatId);
+    persistUserMessage = false;
+  } else if (existingChat) {
     try {
       const reconstructed = reconstructPersistedMessages({
         storedMessages: await getMessages(chatId),
@@ -310,7 +328,16 @@ export async function runChat(
     );
   }
 
-  const toolCallingEnabled = modelConfig.toolCallingEnabled !== false;
+  const canonicalUserMessage = !manualCompaction && !continuing
+    ? messages.findLast((message) => message.role === "user")
+    : undefined;
+  const researchQuery = options.researchRecovery?.jobId ? "resume" : canonicalUserMessage
+    ? researchCommand(canonicalUserMessage.parts.filter((part) => part.type === "text").map((part) => part.text).join("\n"))
+    : null;
+  if (researchQuery !== null && temporary) {
+    throw new ChatRequestError("Deep Research needs a saved chat so its result can be recovered.");
+  }
+  const toolCallingEnabled = researchQuery === null && modelConfig.toolCallingEnabled !== false;
   // Clients advertise a renderer for interactive UI; voice answers stay spoken.
   const interactiveUiOffered =
     parsedRequest.openuiSupported === true &&
@@ -394,7 +421,7 @@ export async function runChat(
     ? modelCapabilities.inputModalities.includes("image")
     : modelCapabilities?.attachment !== false;
   const {
-    model,
+    model: chatModel,
     providerOptions,
     promptCacheStrategy,
     assistantContinuationOptions,
@@ -412,8 +439,14 @@ export async function runChat(
     reasoningLevel,
     reasoningRequest,
   });
+  const researchExecution = researchQuery === null ? null : await configuredResearchModel({
+    userId, role: principal.role ?? undefined, chatId,
+    requestId: options.researchRecovery?.jobId ? `resume:${options.researchRecovery.streamId}` : clientRequestId,
+    query: researchQuery, resumeJobId: options.researchRecovery?.jobId ?? resumeResearchJobId,
+  });
+  const model = researchExecution?.model ?? chatModel;
   const provider = getProvider(modelConfig.providerId);
-  const contextWindow = resolveModelContextWindow(
+  const contextWindow = researchQuery !== null ? undefined : resolveModelContextWindow(
     modelConfig.contextWindow,
     modelConfig.discoveredContextWindow,
     modelConfig.providerId,
@@ -671,15 +704,16 @@ export async function runChat(
   const mcpTools = mcpBinding?.tools ?? {};
 
   const last = messages[messages.length - 1];
-  const streamId = crypto.randomUUID();
+  const streamId = options.researchRecovery?.streamId ?? crypto.randomUUID();
   const controller = temporary ? null : new AbortController();
   let streamClaimed = false;
   let titlePromise: Promise<string | null> | null = null;
 
   if (controller) {
+    if (options.researchRecovery && cancelRegistry.has(streamId)) return new Response(null, {status: 204});
     cancelRegistry.register(streamId, controller);
     try {
-      const commitResult = commitChatTurn({
+      const commitResult = options.researchRecovery ? "committed" : commitChatTurn({
         modelConfigId,
         chatId,
         userId,
@@ -687,6 +721,7 @@ export async function runChat(
         streamId,
         clientRequestId,
         requestFingerprint,
+        research: researchExecution?.binding ?? null,
         staleStreamId,
         voiceSessionId: options.voiceSessionId,
         truncateFromMessageId,
@@ -972,6 +1007,7 @@ export async function runChat(
       !temporary &&
       !manualCompaction &&
       !options.unattended &&
+      researchQuery === null &&
       (existingChat?.title ?? null) === null
     ) {
       titlePromise = ensureChatTitle({
@@ -1069,9 +1105,9 @@ export async function runChat(
               ? undefined
               : outputTokens / (generationMs / 1000),
           finishReason: part.finishReason,
-          providerLabel: provider.label,
+          providerLabel: researchQuery !== null ? "Deep Research" : provider.label,
           providerIconId: provider.iconId ?? undefined,
-          model: modelConfig.model,
+          model: researchQuery !== null ? model.modelId : modelConfig.model,
           modelIconId,
         };
 
@@ -1201,7 +1237,7 @@ export async function runChat(
             chatId,
             streamId,
             assistantMessage,
-            status: streamError ? "error" : isAborted ? "aborted" : "complete",
+            status: researchExecution?.state.cancelled ? "aborted" : streamError ? "error" : isAborted ? "aborted" : "complete",
             ...(streamError
               ? {
                   error:

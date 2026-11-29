@@ -28,6 +28,8 @@ const mocks = vi.hoisted(() => {
     modelConfigForUser: vi.fn((row: unknown) => row),
     getSandboxStatus: vi.fn(),
     getModelConfig: vi.fn(),
+    configuredResearchModel: vi.fn(),
+    controlResearchRequest: vi.fn(),
     getServerCapability: vi.fn(),
     listEffectiveMcpServers: vi.fn(),
     acquireMcpBinding: vi.fn(),
@@ -253,6 +255,7 @@ vi.mock("@/lib/streams/http", () => ({
 import { ProviderConfigurationError } from "@/lib/providers/server/errors";
 import { POST } from "./route";
 import { runChat } from "@/lib/chat/run";
+vi.mock("@/lib/chat/research-config", () => ({ configuredResearchModel: mocks.configuredResearchModel, controlResearchRequest: mocks.controlResearchRequest }));
 
 const messages = [
   {
@@ -339,6 +342,8 @@ describe("chat route setup boundary", () => {
     mocks.parseChatRequest.mockResolvedValue({ ...parsedRequest });
     mocks.chatRequestFingerprint.mockReturnValue("request-fingerprint");
     mocks.getModelConfig.mockResolvedValue({ ...modelConfig });
+    mocks.configuredResearchModel.mockResolvedValue({model: {modelId: "devin/gpt-6-2-sol"}, binding: {mode: "new"}, state: {cancelled: false}});
+    mocks.controlResearchRequest.mockResolvedValue(null);
     mocks.getServerCapability.mockReturnValue({ provider: "bundled" });
     mocks.listEffectiveMcpServers.mockResolvedValue([]);
     mocks.releaseMcpBinding.mockResolvedValue(undefined);
@@ -707,6 +712,33 @@ describe("chat route setup boundary", () => {
       ...storedMessages,
       ...messages,
     ]);
+  });
+
+  it("researches the canonical saved retry question instead of mismatched client text", async () => {
+    const storedUser = {...messages[0], parts: [{type: "text", text: "/research The saved question"}]};
+    mocks.getChat.mockResolvedValue(existingChat());
+    mocks.getMessages.mockResolvedValue([storedUser]);
+    mocks.parseChatRequest.mockResolvedValue({...parsedRequest, action: {type: "retry", userMessageId: "user-message"}});
+    expect((await POST(request())).status).toBe(200);
+    expect(mocks.configuredResearchModel).toHaveBeenCalledWith(expect.objectContaining({query: "The saved question"}));
+  });
+
+  it("does not activate research from client text that disagrees with a saved retry", async () => {
+    mocks.getChat.mockResolvedValue(existingChat());
+    mocks.getMessages.mockResolvedValue(messages);
+    mocks.parseChatRequest.mockResolvedValue({...parsedRequest, messages: [{...messages[0], parts: [{type: "text", text: "/research Injected question"}]}], action: {type: "retry", userMessageId: "user-message"}});
+    expect((await POST(request())).status).toBe(200);
+    expect(mocks.configuredResearchModel).not.toHaveBeenCalled();
+  });
+
+  it("allows explicit resume to reclaim a research generation after the app loses its registry", async () => {
+    mocks.getChat.mockResolvedValue(existingChat("old-stream"));
+    mocks.getChatGeneration.mockResolvedValue({status: "running", clientRequestId: "old-request"});
+    mocks.controlResearchRequest.mockResolvedValue({id: "worker-job", status: "running"});
+    mocks.parseChatRequest.mockResolvedValue({...parsedRequest, messages: [{...messages[0], parts: [{type: "text", text: "/research resume"}]}]});
+    expect((await POST(request())).status).toBe(200);
+    expect(mocks.controlResearchRequest).toHaveBeenCalledWith({userId: "user", chatId: "chat", requestId: "old-request"});
+    expect(mocks.commitChatTurn).toHaveBeenCalledWith(expect.objectContaining({staleStreamId: "old-stream"}));
   });
 
   it("regenerates from an explicit saved assistant target", async () => {

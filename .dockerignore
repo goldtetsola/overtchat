@@ -43,4 +43,5 @@ compose.override.yaml
 docs
 searxng
 speech
+research
 vllm-cache

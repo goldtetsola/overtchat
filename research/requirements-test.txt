@@ -1,0 +1,4 @@
+fastapi==0.165.0
+httpx2==2.16.2
+Markdown==3.11.4
+pymdown-extensions==13.1.2

@@ -310,6 +310,83 @@ rather than `podman compose`. To apply Compose file changes, run
 `systemctl --user disable --now container-overtchat_app_1.service container-overtchat_redis_1.service`,
 then `podman compose up -d`, and repeat these steps.
 
+## Deep Research
+
+The optional Python worker runs GPT Researcher's recursive `deep` workflow.
+In a saved native chat, send `/research your complete question`. Progress appears
+in the reply, then the complete report is saved as the assistant message. Stop
+cancels the worker job after the worker acknowledges cancellation. Closing the
+client leaves saved research running. Reopening the chat after an app restart
+reattaches delivery to the same job and saved generation. `/research resume`
+can also retrieve the latest job in the same chat without running the models
+again. An interrupted worker job requires a new
+research request; it is never silently treated as complete.
+
+If the worker cannot be reached, Stop returns an error and can be retried.
+Transport retries last at most two minutes; after that the saved binding is
+kept for recovery and cancellation, and the error explains that the job may
+still be running. A worker restart marks unfinished jobs interrupted.
+
+Build the application from this source version. Add these values to `.env`:
+
+```dotenv
+DEEP_RESEARCH_URL=http://research:8090
+DEEP_RESEARCH_TOKEN=<a random private token of at least 32 characters>
+DEEP_RESEARCH_CONTRACT_PATH=/absolute/path/to/COMMUNICATION_CONTRACT.md
+```
+
+The contract file must be readable by container UID 1001. The worker includes
+the entire file verbatim in every writer draft and revision. It refuses a writer
+request without that text and retains the outgoing prompts privately for review.
+Do not substitute the contract's shorter instruction section for the full file.
+
+Enable one Chat Completions model connection for each role:
+
+| Role | Model | Effort |
+| --- | --- | --- |
+| Planning and search queries | `devin/claude-fable-5-2` | high |
+| Reading and findings | `devin/gemini-4-neon` | high |
+| Claim and citation verification | `devin/gpt-6-2-astra` | high |
+| Draft and corrected report | `devin/gpt-6-2-sol` | medium |
+
+The app uses each user's existing model connection and credentials. If a route
+has multiple configured connections, set `DEEP_RESEARCH_<ROLE>_CONFIG_ID` to the
+chosen connection's ID. The selected front-end chat model does not rewrite the
+report. Multi-model usage is retained per call in the worker's private trace;
+the chat's single-model cost estimate is left unset.
+
+```sh
+docker compose --profile research build app research
+docker compose --profile research up -d app research searxng redis
+```
+
+SearXNG discovery and direct extraction use the app's Web Basics boundary.
+Keep `SEARXNG_URL` pointed at the private SearXNG service. Optional HTTP MCP
+connections named **Exa** and **Firecrawl** are taken from the user's enabled,
+authorized connections. Exa fills discovery or verification gaps; Firecrawl
+recovers missing page text. Neither hosted Agent product is used. A successful
+direct read does not trigger a paid scrape. STDIO MCP connections are not
+executed by the research worker.
+
+Keep the worker private; do not publish port 8090. It needs access to the app,
+model proxy and configured MCP endpoints. Existing proxies or MCP bridges on
+other Docker networks require the worker to join those networks too. The
+service token is distinct from login sessions and connector tokens.
+
+Default limits per job are depth 2, breadth 2, one research branch at a time,
+60 model calls, 24 searches, 40 page reads, eight fallback calls and 45 minutes.
+There are at most two concurrent jobs. Override the worker's
+`RESEARCH_DEPTH`, `RESEARCH_BREADTH`, `RESEARCH_MAX_MODEL_CALLS`,
+`RESEARCH_MAX_SEARCHES`, `RESEARCH_MAX_PAGES`, `RESEARCH_MAX_FALLBACK_CALLS`,
+`RESEARCH_TIMEOUT_SECONDS` and `RESEARCH_MAX_JOBS` through a Compose override.
+At least one successful deeper branch is required before publishing a report.
+
+The `overtchat-research` volume stores private job state, source extracts,
+model usage, writer prompts, audits and reports. Model/MCP credentials are
+removed from job inputs when the job ends or is interrupted. The app database
+remains the sole owner of chat messages. Back up both volumes if worker evidence
+is needed; deleting a chat does not delete its private worker artifacts.
+
 ## Password recovery
 
 On web, desktop, and mobile, **Forgot password?** explains how to get help.
