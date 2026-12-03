@@ -30,7 +30,7 @@ export const personalization = {
   memories: {
     title: "Saved memories",
     description:
-      "Models can add, update, or remove these entries when you explicitly ask them to remember or forget something. Your profile and memories share a 4 KiB context budget.",
+      "Models can add, update, or remove these entries when you explicitly ask them to remember or forget something. Your profile and memories share a context budget.",
     usageTooltip:
       "{{bytes}} of {{limit}} context bytes, including profile · {{entries}} of {{entryLimit}} memories",
     usageBadge: "{{percent}}% used",
@@ -86,7 +86,7 @@ export const personalization = {
     },
     memories: {
       description:
-        "Models can change these entries when you explicitly ask them to remember or forget something. Your profile and memories share a 4 KiB context budget.",
+        "Models can change these entries when you explicitly ask them to remember or forget something. Your profile and memories share a context budget.",
       deleteError: "Couldn't delete memory",
       clearError: "Couldn't clear memories",
       usageAccessibility:

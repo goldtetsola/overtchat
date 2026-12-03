@@ -121,16 +121,16 @@ describe("personalization persistence", () => {
   });
 
   it("rejects writes that would exceed the complete personalization context limit", () => {
-    for (let index = 0; index < 7; index += 1) {
+    for (let index = 0; index < 13; index += 1) {
       service.setMemory("user-a", {
         key: `large_${index}`,
-        value: "x".repeat(500),
+        value: "界".repeat(500),
       });
     }
     expect(() =>
       service.setMemory("user-a", {
-        key: "large_7",
-        value: "x".repeat(500),
+        key: "large_13",
+        value: "界".repeat(500),
       }),
     ).toThrow(service.MemoryCapacityError);
   });

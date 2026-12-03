@@ -1988,7 +1988,8 @@ describe("chat route setup boundary", () => {
     });
   });
 
-  it("injects populated personalization and registers memory tools", async () => {
+  it("injects a full-length profile and registers memory tools", async () => {
+    const about = "界".repeat(4_996) + "结束标记";
     mocks.parseChatRequest.mockResolvedValue({
       ...parsedRequest,
       webSearchEnabled: false,
@@ -1998,7 +1999,7 @@ describe("chat route setup boundary", () => {
         enabled: true,
         preferredName: "Boomer",
         occupation: "Engineer",
-        about: null,
+        about,
       },
       memories: [
         {
@@ -2020,7 +2021,7 @@ describe("chat route setup boundary", () => {
         instructions: {
           role: "system",
           content: [
-            "# User profile\nPreferred name: Boomer\nOccupation: Engineer",
+            `# User profile\nPreferred name: Boomer\nOccupation: Engineer\nMore about the user: ${about}`,
             "# Existing memory about the user\n- `response_style`: Prefer concise answers.",
             mocks.currentDatePrompt,
           ].join("\n\n"),

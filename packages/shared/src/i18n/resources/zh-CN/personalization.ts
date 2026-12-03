@@ -29,7 +29,7 @@ export const personalization: Translation["personalization"] = {
   },
   memories: {
     title: "已保存的记忆",
-    description: "当你明确要求模型记住或忘记某些内容时，模型可以添加、更新或删除这些条目。你的个人资料和记忆共享 4 KiB 上下文预算。",
+    description: "当你明确要求模型记住或忘记某些内容时，模型可以添加、更新或删除这些条目。你的个人资料和记忆共享上下文预算。",
     usageTooltip: "已使用 {{bytes}} / {{limit}} 字节上下文（含个人资料）· {{entries}} / {{entryLimit}} 条记忆",
     usageBadge: "已使用 {{percent}}%",
     clearedToast: "记忆已清空",
@@ -80,7 +80,7 @@ export const personalization: Translation["personalization"] = {
       saveLabel: "保存个性化设置",
     },
     memories: {
-      description: "当你明确要求模型记住或忘记某些内容时，模型可以修改这些条目。你的个人资料和记忆共享 4 KiB 上下文预算。",
+      description: "当你明确要求模型记住或忘记某些内容时，模型可以修改这些条目。你的个人资料和记忆共享上下文预算。",
       deleteError: "无法删除记忆",
       clearError: "无法清空记忆",
       usageAccessibility:

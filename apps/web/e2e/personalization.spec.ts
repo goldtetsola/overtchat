@@ -23,11 +23,10 @@ test("save a private profile and manage memory", async ({ page }) => {
   const profileForm = page.locator("form").filter({
     has: page.getByLabel("Preferred name"),
   });
+  const about = "界".repeat(4_996) + "结束标记";
   await page.getByLabel("Preferred name").fill("Boomer");
   await page.getByLabel("Occupation").fill("Software engineer");
-  await page
-    .getByLabel("More about you")
-    .fill("Likes simple systems and concise answers.");
+  await page.getByLabel("More about you").fill(about);
   await profileForm.getByRole("button", { name: "Save" }).click();
   await expect(page.getByText("Personalization saved")).toBeVisible();
 
@@ -41,6 +40,7 @@ test("save a private profile and manage memory", async ({ page }) => {
 
   await page.reload();
   await expect(page.getByLabel("Preferred name")).toHaveValue("Boomer");
+  await expect(page.getByLabel("More about you")).toHaveValue(about);
   await expect(page.getByText("Prefer concise answers.")).toBeVisible();
 
   await page.getByRole("button", { name: "Edit response_style" }).click();
@@ -71,7 +71,7 @@ test("save a private profile and manage memory", async ({ page }) => {
       enabled: 0,
       preferredName: "Boomer",
       occupation: "Software engineer",
-      about: "Likes simple systems and concise answers.",
+      about,
     });
     expect(
       db
