@@ -419,7 +419,7 @@ describe("native export/import compatibility", () => {
         occupation: null,
         about: null,
       },
-      memories: Array.from({ length: 3 }, (_, index) => ({
+      memories: Array.from({ length: 14 }, (_, index) => ({
         key: `oversized_${index}`,
         value: "界".repeat(500),
       })),

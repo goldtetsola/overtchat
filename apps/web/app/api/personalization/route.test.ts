@@ -54,7 +54,7 @@ describe("personalization API", () => {
         about: null,
       },
       memories: [],
-      contextUsage: { bytes: 0, limit: 4_096, entries: 0, entryLimit: 50 },
+      contextUsage: { bytes: 0, limit: 20_480, entries: 0, entryLimit: 50 },
     };
     mocks.getPersonalizationSnapshot.mockResolvedValue(snapshot);
 
@@ -66,11 +66,12 @@ describe("personalization API", () => {
   });
 
   it("normalizes and updates profile fields", async () => {
+    const about = "界".repeat(5_000);
     mocks.updatePersonalization.mockResolvedValue({
       enabled: false,
       preferredName: "Boomer",
       occupation: null,
-      about: null,
+      about,
     });
 
     const response = await PATCH(
@@ -78,7 +79,7 @@ describe("personalization API", () => {
         enabled: false,
         preferredName: "  Boomer  ",
         occupation: "   ",
-        about: null,
+        about,
       }),
     );
 
@@ -87,15 +88,18 @@ describe("personalization API", () => {
       enabled: false,
       preferredName: "Boomer",
       occupation: null,
-      about: null,
+      about,
     });
   });
 
-  it("rejects invalid profile values", async () => {
+  it.each([
+    { preferredName: "x".repeat(81) },
+    { about: "x".repeat(5_001) },
+  ])("rejects an overlong profile field", async (profile) => {
     const response = await PATCH(
       request("PATCH", {
         enabled: true,
-        preferredName: "x".repeat(81),
+        ...profile,
       }),
     );
     expect(response.status).toBe(400);

@@ -20,6 +20,7 @@ import {
   countToolTokens,
   resolveContextBudget,
 } from "@/lib/chat/context-budget";
+import { measureTokens } from "@/lib/chat/document-text";
 import {
   createContextCheckpoint,
   restoreContextCheckpoint,
@@ -852,7 +853,7 @@ export async function runChat(
       ? new ChatContextManager({
           ...contextBudget,
           instructionTokens:
-            countTextTokens(system ?? "") +
+            measureTokens(system ?? "", Infinity) +
             (await countToolTokens(agentTools)) +
             32,
           userMessageIds: restoredContext.messages
