@@ -1,4 +1,5 @@
 import type { LanguageModelV4, LanguageModelV4StreamPart } from "@ai-sdk/provider";
+import type { UIMessage } from "ai";
 
 export const RESEARCH_ROUTES = {
   planner: "devin/claude-fable-5-2",
@@ -10,6 +11,15 @@ export const RESEARCH_ROUTES = {
 export function researchCommand(text: string): string | null {
   const match = /^\/research(?:\s+([\s\S]*))?$/i.exec(text.trim());
   return match ? (match[1] ?? "").trim() : null;
+}
+
+// The worker frames its research question from this transcript, so a
+// follow-up such as "go deeper" keeps the subject it refers to.
+export function researchConversation(messages: readonly UIMessage[], limit = 40_000): string {
+  return messages.flatMap((message) => {
+    const text = message.parts.flatMap((part) => part.type === "text" ? [part.text] : []).join("\n").trim();
+    return text && message.role !== "system" ? [`${message.role === "user" ? "User" : "Assistant"}: ${text}`] : [];
+  }).join("\n\n").slice(-limit);
 }
 
 export type ResearchConnection = {
@@ -26,6 +36,7 @@ type ResearchOptions = {
   chatId: string;
   requestId: string;
   query: string;
+  conversation?: string;
   models?: Record<keyof typeof RESEARCH_ROUTES, ResearchConnection>;
   fallbacks?: Record<string, { url: string; headers: Record<string, string> }>;
   resumeJobId?: string;
@@ -96,7 +107,7 @@ export function researchModel(options: ResearchOptions): LanguageModelV4 {
               try {
                 job = await request("/jobs", { method: "POST", body: JSON.stringify({
                   userId: options.userId, chatId: options.chatId, requestId: options.requestId,
-                  query: options.query, models: options.models ?? {}, fallbacks: options.fallbacks ?? {}, jobId: options.resumeJobId,
+                  query: options.query, conversation: options.conversation ?? "", models: options.models ?? {}, fallbacks: options.fallbacks ?? {}, jobId: options.resumeJobId,
                 }) });
               } catch (error) {
                 if (terminal(error)) throw error;

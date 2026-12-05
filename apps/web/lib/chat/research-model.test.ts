@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ToolLoopAgent } from "ai";
-import { researchCommand, researchModel, RESEARCH_ROUTES } from "./research-model";
+import { researchCommand, researchConversation, researchModel, RESEARCH_ROUTES } from "./research-model";
 
 afterEach(() => vi.unstubAllGlobals());
 const options = {
@@ -14,6 +14,21 @@ describe("native research delivery", () => {
     expect(researchCommand("Please /research this")).toBeNull();
     expect(researchCommand("/research\nMy question")).toBe("My question");
     expect(researchCommand("/research")).toBe("");
+  });
+
+  it("sends the earlier conversation with a new job, newest text kept when it is long", async () => {
+    const conversation = researchConversation([
+      {id: "1", role: "user", parts: [{type: "text", text: "Which apps summarise books?"}]},
+      {id: "2", role: "assistant", parts: [{type: "reasoning", text: "hidden"}, {type: "text", text: "Blinkist and Shortform."}]},
+    ]);
+    expect(conversation).toBe("User: Which apps summarise books?\n\nAssistant: Blinkist and Shortform.");
+    expect(researchConversation([{id: "1", role: "user", parts: [{type: "text", text: "old new"}]}], 3)).toBe("new");
+    const fetcher = vi.fn().mockResolvedValue(Response.json({id: "job", status: "complete", report: "Report"}));
+    vi.stubGlobal("fetch", fetcher);
+    const result = await researchModel({...options, conversation}).doStream({prompt: []});
+    const reader = result.stream.getReader();
+    while (!(await reader.read()).done) { /* consume */ }
+    expect(JSON.parse(fetcher.mock.calls[0][1].body).conversation).toBe(conversation);
   });
 
   it("passes the writer report unchanged through the real AI SDK UI stream", async () => {
