@@ -69,6 +69,7 @@ class Start(BaseModel):
     chatId: str = Field(min_length=1, max_length=200)
     requestId: str = Field(min_length=1, max_length=200)
     query: str = Field(min_length=1, max_length=30000)
+    conversation: str = Field(default='', max_length=60000)
     models: dict[str, Connection] = Field(default_factory=dict)
     fallbacks: dict[str, Fallback] = Field(default_factory=dict)
     jobId: str | None = None

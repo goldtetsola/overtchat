@@ -59,6 +59,13 @@ class JobTests(unittest.TestCase):
         # Completion supervision must never turn a cancelled job into success/error.
         self.assertEqual(self.client.get('/jobs/' + job + scope, headers=self.headers).json()['status'], 'cancelled')
 
+    def test_conversation_reaches_the_research_process(self):
+        self.body['conversation'] = 'User: Which apps summarise books?'
+        job = self.start().json()['id']
+        sent = json.loads((self.server.job_path(job) / 'input.json').read_text())
+        self.assertEqual(sent['conversation'], self.body['conversation'])
+        self.client.delete('/requests?user_id=alice&chat_id=chat&request_id=request', headers=self.headers)
+
     def test_stop_before_creation_blocks_a_late_post_and_scopes_ownership(self):
         self.client.delete('/requests?user_id=alice&chat_id=chat&request_id=request', headers=self.headers)
         with patch.object(self.server.subprocess, 'Popen') as launch:
