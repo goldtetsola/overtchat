@@ -18,8 +18,10 @@ import { after } from "next/server";
 // the scheduler starts must be one the routes can read.
 
 interface Reply {
-  /** Server-sent event frames, in order. Event `n` is `events[n - 1]`. */
+  /** Server-sent event frames, in order. Event `base + n` is `events[n - 1]`. */
   events: string[];
+  /** 0, or above any number a reader of an earlier run of this reply holds. */
+  base: number;
   ended: boolean;
   /** Readers waiting for the next event or for the end. */
   waiting: Set<() => void>;
@@ -49,8 +51,9 @@ export const KEPT_AFTER_END_MS = 5 * 60_000;
 export async function publishReply(
   streamId: string,
   frames: ReadableStream<string>,
+  base = 0,
 ): Promise<void> {
-  const reply: Reply = { events: [], ended: false, waiting: new Set() };
+  const reply: Reply = { events: [], base, ended: false, waiting: new Set() };
   replies.set(streamId, reply);
   const wake = () => {
     for (const resume of [...reply.waiting]) resume();
@@ -106,7 +109,10 @@ export function readReply(
   const reply = replies.get(streamId);
   if (!reply) return null;
 
-  let next = Math.min(Math.max(0, Math.trunc(after)), reply.events.length);
+  let next = Math.min(
+    Math.max(0, Math.trunc(after) - reply.base),
+    reply.events.length,
+  );
   let resume: (() => void) | undefined;
   let keepalive: ReturnType<typeof setTimeout> | undefined;
   let lastWrite = Date.now();
@@ -153,7 +159,9 @@ export function readReply(
         if (next < reply.events.length) {
           next += 1;
           lastWrite = Date.now();
-          controller.enqueue(`id: ${next}\n${reply.events[next - 1]}`);
+          controller.enqueue(
+            `id: ${reply.base + next}\n${reply.events[next - 1]}`,
+          );
           return;
         }
         if (reply.ended) {

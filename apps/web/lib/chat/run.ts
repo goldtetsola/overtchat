@@ -1334,6 +1334,9 @@ export async function runChat(
       publishReply(
         streamId,
         uiStream.pipeThrough(new JsonToSseTransformStream()),
+        // Readers of the run a restart cut off skip events numbered at or
+        // below the last they received; number this run above all of them.
+        options.researchRecovery ? Date.now() : 0,
       ),
     );
     if (wantsReplyReceipt(req)) {

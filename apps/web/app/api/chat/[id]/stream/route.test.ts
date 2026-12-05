@@ -11,6 +11,11 @@ const mocks = vi.hoisted(() => ({
   controlResearchRequest: vi.fn(),
   parseChatRequest: vi.fn(),
   runChat: vi.fn(),
+  ChatRequestError: class extends Error {
+    constructor(message: string, readonly status = 400) {
+      super(message);
+    }
+  },
 }));
 
 vi.mock("@/lib/auth/server", () => ({
@@ -26,6 +31,7 @@ vi.mock("@/lib/chat/research-config", () => ({
 }));
 vi.mock("@/lib/chat/request", () => ({
   parseChatRequest: mocks.parseChatRequest,
+  ChatRequestError: mocks.ChatRequestError,
 }));
 vi.mock("@/lib/chat/run", () => ({
   runChat: mocks.runChat,
@@ -240,6 +246,17 @@ describe("reading a reply in progress", () => {
 
       expect((await GET(request(), context)).status).toBe(503);
       expect(mocks.failChatStream).not.toHaveBeenCalled();
+    });
+
+    it("ends the reply when the worker no longer has its job", async () => {
+      mocks.runChat.mockRejectedValue(new mocks.ChatRequestError("No job", 404));
+
+      expect((await GET(request(), context)).status).toBe(204);
+      expect(mocks.failChatStream).toHaveBeenCalledExactlyOnceWith({
+        chatId: "chat",
+        streamId: "reply",
+        error: "The research job is no longer available. Start a new /research request.",
+      });
     });
 
     it("passes on a refusal to restart the reply", async () => {

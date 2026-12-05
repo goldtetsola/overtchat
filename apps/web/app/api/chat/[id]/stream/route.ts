@@ -7,7 +7,7 @@ import {
 } from "@/lib/db/chatTurns";
 import { listModelConfigs } from "@/lib/db/modelConfigs";
 import { controlResearchRequest } from "@/lib/chat/research-config";
-import { parseChatRequest } from "@/lib/chat/request";
+import { ChatRequestError, parseChatRequest } from "@/lib/chat/request";
 import { chatErrorResponse, runChat } from "@/lib/chat/run";
 import * as cancelRegistry from "@/lib/streams/cancel-registry";
 import { replyStreamResponse } from "@/lib/streams/http";
@@ -79,8 +79,8 @@ export async function GET(
 /**
  * The research worker outlives this server. Its job is reattached to the same
  * generation instead of the reply failing or a second job starting. The new
- * reply numbers its events afresh; reading it from `after` gives a client that
- * kept the old reply's start the rest, and a reloaded client all of it.
+ * run is numbered above the old one's events, so a reader that kept the old
+ * run reads all of it, like a reloaded one.
  */
 async function recoverResearch(
   req: Request,
@@ -112,6 +112,15 @@ async function recoverResearch(
     });
     if (!started.ok) return started;
   } catch (error) {
+    if (error instanceof ChatRequestError && error.status === 404) {
+      // The worker no longer has the job, so nothing can finish this reply.
+      failChatStream({
+        chatId: chat.id,
+        streamId: generation.id,
+        error: "The research job is no longer available. Start a new /research request.",
+      });
+      return new Response(null, { status: 204 });
+    }
     return chatErrorResponse(error);
   }
   return replyStreamResponse(generation.id, after) ?? new Response(null, { status: 204 });

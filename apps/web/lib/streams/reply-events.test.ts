@@ -91,6 +91,27 @@ describe("reply events", () => {
     await published;
   });
 
+  it("numbers a restarted reply above what a reader of the cut-off run holds", async () => {
+    const reply = source();
+    const base = 1_800_000_000_000;
+    const published = publishReply("reply", reply.stream, base);
+    reply.push(frame("start"));
+    reply.push(frame("report"));
+    await settle();
+
+    // A tab kept open through the restart had read 30 events of the old run.
+    const kept = await attach(readReply("reply", 30)!);
+    expect((await kept.read()).value).toBe(numbered(base + 1, "start"));
+    expect((await kept.read()).value).toBe(numbered(base + 2, "report"));
+
+    // Reconnecting within the new run continues after its own numbers.
+    const resumed = await attach(readReply("reply", base + 1)!);
+    expect((await resumed.read()).value).toBe(numbered(base + 2, "report"));
+
+    reply.end();
+    await published;
+  });
+
   it("opens every read with a frame, before the reply has any event", async () => {
     const reply = source();
     const published = publishReply("reply", reply.stream);

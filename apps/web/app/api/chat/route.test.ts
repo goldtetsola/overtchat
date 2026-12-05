@@ -1395,6 +1395,7 @@ describe("chat route setup boundary", () => {
     expect(mocks.publishReply).toHaveBeenCalledExactlyOnceWith(
       claim.streamId,
       expect.any(ReadableStream),
+      0,
     );
     expect(mocks.createUIMessageStreamResponse).not.toHaveBeenCalled();
     expect(mocks.consumeStream).not.toHaveBeenCalled();
@@ -1428,6 +1429,7 @@ describe("chat route setup boundary", () => {
     expect(mocks.publishReply).toHaveBeenCalledExactlyOnceWith(
       claim.streamId,
       expect.any(ReadableStream),
+      0,
     );
     expect(mocks.replyStreamResponse).not.toHaveBeenCalled();
   });
