@@ -714,6 +714,19 @@ describe("chat route setup boundary", () => {
     ]);
   });
 
+  it("gives research the conversation before a follow-up command", async () => {
+    mocks.getChat.mockResolvedValue(existingChat());
+    mocks.getMessages.mockResolvedValue([
+      {id: "stored-user", role: "user", parts: [{type: "text", text: "Which apps summarise books?"}]},
+      {id: "stored-assistant", role: "assistant", parts: [{type: "text", text: "Blinkist and Shortform."}]},
+    ]);
+    mocks.parseChatRequest.mockResolvedValue({...parsedRequest, messages: [{...messages[0], parts: [{type: "text", text: "/research Go deeper"}]}]});
+    expect((await POST(request())).status).toBe(200);
+    expect(mocks.configuredResearchModel).toHaveBeenCalledWith(expect.objectContaining({
+      query: "Go deeper", conversation: "User: Which apps summarise books?\n\nAssistant: Blinkist and Shortform.",
+    }));
+  });
+
   it("researches the canonical saved retry question instead of mismatched client text", async () => {
     const storedUser = {...messages[0], parts: [{type: "text", text: "/research The saved question"}]};
     mocks.getChat.mockResolvedValue(existingChat());

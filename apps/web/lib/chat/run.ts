@@ -127,7 +127,7 @@ import {
   createCodeExecutionTools,
 } from "@/lib/sandbox/tools";
 import { getModelConfig, modelConfigForUser } from "@/lib/db/modelConfigs";
-import { researchCommand } from "@/lib/chat/research-model";
+import { researchCommand, researchConversation } from "@/lib/chat/research-model";
 import { configuredResearchModel, controlResearchRequest } from "@/lib/chat/research-config";
 import { getProject } from "@/lib/db/projects";
 import { listProjectChatFiles } from "@/lib/db/project-files";
@@ -329,9 +329,12 @@ export async function runChat(
     );
   }
 
-  const canonicalUserMessage = !manualCompaction && !continuing
-    ? messages.findLast((message) => message.role === "user")
-    : undefined;
+  const canonicalUserIndex = !manualCompaction && !continuing
+    ? messages.findLastIndex((message) => message.role === "user")
+    : -1;
+  const canonicalUserMessage = canonicalUserIndex >= 0 ? messages[canonicalUserIndex] : undefined;
+  // Captured before the turn's messages are rewritten for the chat model below.
+  const priorMessages = messages.slice(0, Math.max(canonicalUserIndex, 0));
   const researchQuery = options.researchRecovery?.jobId ? "resume" : canonicalUserMessage
     ? researchCommand(canonicalUserMessage.parts.filter((part) => part.type === "text").map((part) => part.text).join("\n"))
     : null;
@@ -444,6 +447,7 @@ export async function runChat(
     userId, role: principal.role ?? undefined, chatId,
     requestId: options.researchRecovery?.jobId ? `resume:${options.researchRecovery.streamId}` : clientRequestId,
     query: researchQuery, resumeJobId: options.researchRecovery?.jobId ?? resumeResearchJobId,
+    conversation: researchConversation(priorMessages),
   });
   const model = researchExecution?.model ?? chatModel;
   const provider = getProvider(modelConfig.providerId);

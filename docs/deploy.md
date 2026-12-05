@@ -387,6 +387,26 @@ removed from job inputs when the job ends or is interrupted. The app database
 remains the sole owner of chat messages. Back up both volumes if worker evidence
 is needed; deleting a chat does not delete its private worker artifacts.
 
+### Upgrading this Deep Research build
+
+Build the app from the fork that includes `research/`. Replacing it with the
+standard upstream image removes the native `/research` integration. Keep the
+worker, its configuration, and both data volumes when replacing the app.
+
+This fork's published migration `0036_mean_komodo` adds the saved research
+binding. Upstream 0.37.0 uses a different migration 0036 for session pinning,
+with an earlier timestamp. Drizzle skips migrations older than the last applied
+timestamp. Keep the fork's applied SQL, journal entry, and snapshot unchanged;
+session pinning is generated as the next migration in this fork's history.
+Do not replace the journal with upstream's or renumber an applied migration.
+
+Before switching a server, back up its SQLite database and uploads, research
+volume, and private Compose/environment configuration. Start the exact candidate
+image against a separate copy of the data with isolated Redis and research job
+storage. Check migration integrity, saved chats, research resume, a real research
+request, and session pinning. Keep the previous app image and pre-upgrade database
+for recovery; changing images alone does not undo database migrations.
+
 ## Password recovery
 
 On web, desktop, and mobile, **Forgot password?** explains how to get help.
@@ -748,6 +768,28 @@ Service URLs must be reachable **from the app container**:
   container's DNS, so they usually fail there.
 - Existing search or speech: select it in `overtchat setup`.
 - MCP: configure under **Settings → Tools**. STDIO commands run in the container.
+
+### Keenable search (opt-in)
+
+**Privacy first:** Keenable logs requests under its default policy **with or
+without an API key**. Only Enterprise zero data retention (ZDR) differs; see
+[Keenable's data-privacy policy](https://docs.keenable.ai/data-privacy).
+
+In `overtchat setup` or **Settings → Services → Search**, choose **Keenable
+Search API**. The API key is optional: without a `keen_` key, OvertChat calls
+`POST /v1/search/public` with `X-Keenable-Title: OvertChat`; with one it calls
+`POST /v1/search` and sends `X-API-Key`. The keyless endpoint is limited per IP
+([rate limits](https://docs.keenable.ai/rate-limits.md)). A Keenable failure
+uses the existing fallback chain (configured SearXNG, then Firecrawl, Exa and
+DuckDuckGo). Provider labels identify the backend that actually answered.
+Changing the search provider clears the saved key, so a key saved for one
+provider is never sent to another.
+
+Keenable is never selected automatically: bundled SearXNG stays the default,
+and the existing providers' search order is unchanged. Keenable handles search
+only; page reading still uses Web Basics. For a manual deployment, explicitly
+set `WEB_SEARCH_PROVIDER=keenable` and optionally `KEENABLE_API_KEY` in the app
+container's environment, or save the settings in the UI.
 
 Use HTTPS for browser microphone access outside localhost. Reverse proxies
 must support WebSocket upgrades; realtime voice uses the app's existing origin.

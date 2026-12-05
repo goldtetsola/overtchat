@@ -21,7 +21,7 @@ export async function controlResearchRequest(input: { userId: string; chatId: st
 }
 
 export async function configuredResearchModel(input: {
-  userId: string; role?: string; chatId: string; requestId: string; query: string; resumeJobId?: string;
+  userId: string; role?: string; chatId: string; requestId: string; query: string; conversation?: string; resumeJobId?: string;
 }) {
   const url = process.env.DEEP_RESEARCH_URL;
   const token = process.env.DEEP_RESEARCH_TOKEN;

@@ -1,12 +1,12 @@
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-
-
 import { startPi } from "./client";
-import { probePiConnection } from "./probe";
+import { probePiConnection, probePiTarget } from "./probe";
+import { piProviderAdapter } from "../providers/pi";
 import { configureLocalTestProcessSpawner } from "../runtime/local-process.test-helper";
 
 const runIntegration = process.env.RUN_PI_INTEGRATION === "1";
@@ -21,6 +21,102 @@ const fixtureDirectory = path.join(
 beforeAll(configureLocalTestProcessSpawner);
 
 describe.runIf(runIntegration)("installed Pi integration", () => {
+  it.each([
+    {
+      path: "connection probe",
+      discover: (executable: string) => probePiTarget({ transport: "local" }, executable),
+    },
+    {
+      path: "workspace catalog",
+      discover: (executable: string, cwd: string) =>
+        piProviderAdapter.fetchCatalog({ transport: "local" }, { executable, cwd }),
+    },
+  ])(
+    "includes an extension model in the $path",
+    async ({ discover }) => {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), "overtchat-pi-models-"));
+      const agentDir = path.join(root, "agent");
+      const extensions = path.join(agentDir, "extensions");
+      try {
+        fs.mkdirSync(extensions, { recursive: true });
+        fs.copyFileSync(
+          path.join(fixtureDirectory, "rpc-provider.js"),
+          path.join(extensions, "rpc-provider.js"),
+        );
+        vi.stubEnv("PI_CODING_AGENT_DIR", agentDir);
+        vi.stubEnv("PI_OFFLINE", "1");
+        vi.stubEnv("OPENAI_API_KEY", "overtchat-test-key");
+
+        const { models } = await discover(process.env.PI_COMMAND ?? "pi", root);
+        expect(models.find(({ id }) => id === "overtchat-test/extension-model"))
+          .toMatchObject({
+            provider: "pi",
+            label: "Extension Model",
+            metadata: { provider: "overtchat-test", modelId: "extension-model" },
+          });
+      } finally {
+        vi.unstubAllEnvs();
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    },
+    150_000,
+  );
+
+  it.each([
+    {
+      path: "connection probe",
+      discover: (executable: string) => probePiTarget({ transport: "local" }, executable),
+    },
+    {
+      path: "workspace catalog",
+      discover: (executable: string, cwd: string) =>
+        piProviderAdapter.fetchCatalog({ transport: "local" }, { executable, cwd }),
+    },
+  ])(
+    "makes no network requests in the $path, even with an expired login",
+    async ({ discover }) => {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), "overtchat-pi-offline-"));
+      const agentDir = path.join(root, "agent");
+      const authFile = path.join(agentDir, "auth.json");
+      // An expired login is what makes an online Pi refresh a token at startup.
+      const auth = JSON.stringify({
+        anthropic: { type: "oauth", refresh: "test-refresh", access: "test-access", expires: 1 },
+      });
+      // Every request Pi makes goes to this listener, which records it and forwards nothing.
+      const requests: string[] = [];
+      const proxy = net.createServer((socket) => {
+        socket.on("error", () => {});
+        socket.once("data", (chunk) => {
+          requests.push(chunk.toString().split("\r\n")[0] ?? "");
+          socket.write("HTTP/1.1 200 Connection established\r\n\r\n");
+        });
+      });
+      await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+      const proxyUrl = `http://127.0.0.1:${(proxy.address() as net.AddressInfo).port}`;
+      try {
+        fs.mkdirSync(agentDir, { recursive: true });
+        fs.writeFileSync(authFile, auth);
+        vi.stubEnv("PI_CODING_AGENT_DIR", agentDir);
+        vi.stubEnv("PI_OFFLINE", undefined);
+        vi.stubEnv("NO_PROXY", undefined);
+        vi.stubEnv("no_proxy", undefined);
+        vi.stubEnv("HTTP_PROXY", proxyUrl);
+        vi.stubEnv("HTTPS_PROXY", proxyUrl);
+
+        const { models } = await discover(process.env.PI_COMMAND ?? "pi", root);
+
+        expect(models.some(({ id }) => id.startsWith("anthropic/"))).toBe(true);
+        expect(requests).toEqual([]);
+        expect(fs.readFileSync(authFile, "utf8")).toBe(auth);
+      } finally {
+        vi.unstubAllEnvs();
+        await new Promise((resolve) => proxy.close(resolve));
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    },
+    150_000,
+  );
+
   it(
     "starts RPC mode and discovers usable models",
     async () => {
