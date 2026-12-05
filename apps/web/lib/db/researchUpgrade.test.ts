@@ -12,6 +12,18 @@ const migrationsFolder = path.resolve("drizzle");
 function columns(sqlite: Database.Database, table: string) {
   return sqlite.prepare("SELECT name FROM pragma_table_info(?)").pluck().all(table);
 }
+/** A migrations folder holding the history only up to `lastIdx`, as a deployed server had it. */
+function historyThrough(lastIdx: number) {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "overtchat-research-history-"));
+  const journal = JSON.parse(fs.readFileSync(path.join(migrationsFolder, "meta/_journal.json"), "utf8"));
+  journal.entries = journal.entries.filter((entry: { idx: number }) => entry.idx <= lastIdx);
+  fs.mkdirSync(path.join(folder, "meta"));
+  fs.writeFileSync(path.join(folder, "meta/_journal.json"), JSON.stringify(journal));
+  for (const entry of journal.entries) {
+    fs.copyFileSync(path.join(migrationsFolder, `${entry.tag}.sql`), path.join(folder, `${entry.tag}.sql`));
+  }
+  return { folder, last: journal.entries.at(-1) };
+}
 
 describe("Deep Research server upgrade", () => {
   it("creates both research bindings and session pinning on a fresh database", () => {
@@ -21,27 +33,40 @@ describe("Deep Research server upgrade", () => {
       migrate(drizzle(sqlite), { migrationsFolder });
       expect(columns(sqlite, "chat_generations")).toContain("research");
       expect(columns(sqlite, "agent_sessions")).toContain("pin_order");
+      expect(columns(sqlite, "host_connector_pairings")).toEqual(expect.arrayContaining(["connector_id", "linked"]));
+      expect(columns(sqlite, "host_connectors")).toContain("via_connector_id");
       expect(sqlite.pragma("integrity_check")).toEqual([{ integrity_check: "ok" }]);
     } finally {
       sqlite.close();
     }
   });
+  it("applies 0.38's connector migrations to a server already on the research 0.37 history", () => {
+    const { folder, last } = historyThrough(37);
+    const sqlite = new Database(":memory:");
+    try {
+      expect(last).toMatchObject({ tag: "0037_upstream_session_pinning", when: 1796022457147 });
+      registerSqliteFunctions(sqlite);
+      const db = drizzle(sqlite);
+      migrate(db, { migrationsFolder: folder });
+      expect(columns(sqlite, "host_connector_pairings")).not.toContain("connector_id");
+      migrate(db, { migrationsFolder });
+      expect(columns(sqlite, "host_connector_pairings")).toEqual(expect.arrayContaining(["connector_id", "linked"]));
+      expect(columns(sqlite, "host_connectors")).toEqual(expect.arrayContaining(["via_connector_id", "via_ssh_alias"]));
+      expect(sqlite.pragma("foreign_key_check")).toEqual([]);
+    } finally {
+      sqlite.close();
+      fs.rmSync(folder, { recursive: true });
+    }
+  });
 
   it("upgrades the published research history once and preserves saved bindings and messages", () => {
-    const previous = fs.mkdtempSync(path.join(os.tmpdir(), "overtchat-research-history-"));
+    const { folder: previous, last } = historyThrough(36);
     const sqlite = new Database(":memory:");
     try {
       registerSqliteFunctions(sqlite);
-      const journal = JSON.parse(fs.readFileSync(path.join(migrationsFolder, "meta/_journal.json"), "utf8"));
-      journal.entries = journal.entries.filter((entry: { idx: number }) => entry.idx <= 36);
-      expect(journal.entries.at(-1)).toMatchObject({
+      expect(last).toMatchObject({
         tag: "0036_mean_komodo", when: 1795949733077,
       });
-      fs.mkdirSync(path.join(previous, "meta"));
-      fs.writeFileSync(path.join(previous, "meta/_journal.json"), JSON.stringify(journal));
-      for (const entry of journal.entries) {
-        fs.copyFileSync(path.join(migrationsFolder, `${entry.tag}.sql`), path.join(previous, `${entry.tag}.sql`));
-      }
       const db = drizzle(sqlite);
       migrate(db, { migrationsFolder: previous });
       const history = sqlite.prepare("SELECT hash, created_at FROM __drizzle_migrations ORDER BY created_at").all();
@@ -69,7 +94,7 @@ describe("Deep Research server upgrade", () => {
         .toEqual({ parts: '[{"type":"text","text":"Saved report"}]' });
       const upgraded = sqlite.prepare("SELECT hash, created_at FROM __drizzle_migrations ORDER BY created_at").all();
       expect(upgraded.slice(0, history.length)).toEqual(history);
-      expect(upgraded).toHaveLength(history.length + 1);
+      expect(upgraded).toHaveLength(history.length + 3);
       expect(sqlite.pragma("integrity_check")).toEqual([{ integrity_check: "ok" }]);
       expect(sqlite.pragma("foreign_key_check")).toEqual([]);
     } finally {
