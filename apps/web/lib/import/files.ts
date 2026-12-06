@@ -2,7 +2,7 @@ import "server-only";
 import fs from "node:fs";
 import type { uploads } from "@/lib/db/schema";
 import { uploadPath } from "@/lib/db/uploads";
-import { extractFile, ExtractionError, uploadSizeCap } from "@/lib/extract";
+import { extractFile, uploadSizeCap } from "@/lib/extract";
 import { detectImageMediaType } from "@/lib/image-content";
 import type { ImportedChat, ImportedFile, ImportedPart } from "./types";
 
@@ -22,8 +22,8 @@ function mediaTypeOf(file: ImportedFile, bytes: Uint8Array): string {
 }
 
 /**
- * Write each imported file to upload storage, accepting exactly what the
- * upload route accepts, and turn it into a file part. Files the export lacks or
+ * Write each imported file to upload storage, under the upload route's size
+ * and type rules, and turn it into a file part. Files the export lacks or
  * the upload rules reject become a short text note instead. The caller inserts
  * the returned upload rows, and calls `removeStoredFiles` if that fails.
  */
@@ -50,9 +50,9 @@ export async function storeImportedFiles(
         filename: file.filename,
         mediaType,
       });
-    } catch (err) {
-      if (err instanceof ExtractionError) return skip();
-      throw err;
+    } catch {
+      // As in the upload route, any file that fails to read is rejected alone.
+      return skip();
     }
     const id = crypto.randomUUID();
     fs.writeFileSync(uploadPath(id), bytes);

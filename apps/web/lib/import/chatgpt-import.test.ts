@@ -114,6 +114,36 @@ describe("ChatGPT export import", () => {
     expect(uploadOf(csv.url).row).toEqual({ category: "spreadsheet", extracted_text: CSV });
   });
 
+  it("skips a file that cannot be read or exceeds the upload size cap", async () => {
+    const hugePng = new Uint8Array(21 * 1024 * 1024);
+    hugePng.set(PNG);
+    const exported = zipSync({
+      "conversations-000.json": strToU8(
+        JSON.stringify([
+          conversation("Bad files", ["See attached"], [
+            { id: "file-docx", name: "broken.docx" },
+            { id: "file-huge", name: "huge.png", mimeType: "image/png" },
+          ]),
+        ]),
+      ),
+      // A zip, but not a Word document: the parser throws its own error.
+      "file-docx.dat": zipSync({ "a.txt": strToU8("hello") }),
+      "file-huge.dat": hugePng,
+    });
+
+    const result = await importChats("gold", exported);
+
+    expect(result).toMatchObject({ importedChats: 1, importedFiles: 0, skippedFiles: 2 });
+    const { parts } = sqlite
+      .prepare("SELECT m.parts FROM messages m JOIN chats c ON c.id = m.chat_id WHERE c.title = 'Bad files'")
+      .get() as { parts: string };
+    expect(JSON.parse(parts)).toEqual([
+      { type: "text", text: "[Attachment not imported: broken.docx]" },
+      { type: "text", text: "[Attachment not imported: huge.png]" },
+      { type: "text", text: "See attached" },
+    ]);
+  });
+
   it("keeps imported files through the startup orphan sweep", async () => {
     // Imported uploads carry their original 2023 dates, so the sweep's 24-hour
     // grace period does not protect them; only their message references do.
