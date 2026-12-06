@@ -1,20 +1,7 @@
 import fs from "node:fs/promises";
 import { auth } from "@/lib/auth/server";
 import { createUpload, uploadPath } from "@/lib/db/uploads";
-import {
-  extractFile,
-  ExtractionError,
-  MAX_BYTES_DOC,
-  MAX_BYTES_IMAGE,
-  MAX_BYTES_TEXT,
-} from "@/lib/extract";
-
-function sizeCap(mediaType: string, filename: string): number {
-  if (mediaType.startsWith("image/")) return MAX_BYTES_IMAGE;
-  if (/\.(pdf|docx|xlsx|xls)$/i.test(filename)) return MAX_BYTES_DOC;
-  if (mediaType === "application/pdf" || mediaType.includes("officedocument")) return MAX_BYTES_DOC;
-  return MAX_BYTES_TEXT;
-}
+import { extractFile, ExtractionError, uploadSizeCap } from "@/lib/extract";
 
 export async function POST(req: Request) {
   const session = await auth.api.getSession({ headers: req.headers });
@@ -26,7 +13,7 @@ export async function POST(req: Request) {
 
   const filename = file.name || "upload";
   const mediaType = file.type || "application/octet-stream";
-  const cap = sizeCap(mediaType, filename);
+  const cap = uploadSizeCap(mediaType, filename);
   if (file.size > cap) {
     return Response.json(
       { error: `File exceeds ${Math.round(cap / 1024 / 1024)}MB` },

@@ -12,6 +12,14 @@ const IMAGE_SIGNATURES = {
 
 type SupportedImageMediaType = keyof typeof IMAGE_SIGNATURES;
 
+/** The supported image type whose signature the bytes carry, if any. */
+export function detectImageMediaType(data: Uint8Array): SupportedImageMediaType | null {
+  for (const mediaType of Object.keys(IMAGE_SIGNATURES) as SupportedImageMediaType[]) {
+    if (matchesImageContent(data, mediaType)) return mediaType;
+  }
+  return null;
+}
+
 export function assertFetchedImageContent(
   data: Uint8Array,
   mediaType: string,
@@ -20,17 +28,20 @@ export function assertFetchedImageContent(
     throw new Error(`Unsupported fetched image type: ${mediaType || "unknown"}.`);
   }
 
+  if (!matchesImageContent(data, mediaType)) {
+    throw new Error(`Fetched image bytes do not match ${mediaType}.`);
+  }
+}
+
+function matchesImageContent(data: Uint8Array, mediaType: SupportedImageMediaType): boolean {
   const matches = IMAGE_SIGNATURES[mediaType].some((signature) =>
     hasPrefix(data, signature),
   );
-  const validWebp =
-    mediaType !== "image/webp" ||
-    (matches &&
-      data.byteLength >= 12 &&
-      String.fromCharCode(...data.slice(8, 12)) === "WEBP");
-  if (!matches || !validWebp) {
-    throw new Error(`Fetched image bytes do not match ${mediaType}.`);
-  }
+  return (
+    matches &&
+    (mediaType !== "image/webp" ||
+      (data.byteLength >= 12 && String.fromCharCode(...data.slice(8, 12)) === "WEBP"))
+  );
 }
 
 function isSupportedImageMediaType(

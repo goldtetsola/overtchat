@@ -4,6 +4,13 @@ export const MAX_BYTES_IMAGE = 20 * 1024 * 1024;
 export const MAX_BYTES_DOC = 15 * 1024 * 1024;
 export const MAX_BYTES_TEXT = 5 * 1024 * 1024;
 
+export function uploadSizeCap(mediaType: string, filename: string): number {
+  if (mediaType.startsWith("image/")) return MAX_BYTES_IMAGE;
+  if (/\.(pdf|docx|xlsx|xls)$/i.test(filename)) return MAX_BYTES_DOC;
+  if (mediaType === "application/pdf" || mediaType.includes("officedocument")) return MAX_BYTES_DOC;
+  return MAX_BYTES_TEXT;
+}
+
 // Conversations include a model-sized prefix and read the rest on demand, so
 // keep the text of any accepted text file whole.
 const MAX_EXTRACTED_CHARS = 5_000_000;

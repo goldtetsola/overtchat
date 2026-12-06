@@ -1,0 +1,144 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { strToU8, zipSync } from "fflate";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+
+vi.mock("server-only", () => ({}));
+
+const directory = fs.mkdtempSync(path.join(os.tmpdir(), "overtchat-chatgpt-import-"));
+process.env.DATABASE_URL = path.join(directory, "chat.db");
+process.env.MIGRATIONS_FOLDER = path.join(__dirname, "../../drizzle");
+
+const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+const CSV = "name,score\nAda,10";
+
+let importChats: typeof import(".").importChats;
+let sqlite: import("better-sqlite3").Database;
+
+beforeAll(async () => {
+  const client = await import("../db/client");
+  (await import("../db/migrate")).runMigrations();
+  sqlite = client.db.$client;
+  sqlite.prepare("INSERT INTO user (id, name, email) VALUES ('gold', 'Gold', 'gold@example.com')").run();
+  ({ importChats } = await import("."));
+});
+
+afterAll(() => {
+  sqlite.close();
+  fs.rmSync(directory, { recursive: true, force: true });
+});
+
+function conversation(title: string, parts: unknown[], attachments: unknown[] = []) {
+  return {
+    title,
+    create_time: 1_700_000_000,
+    current_node: "user-1",
+    mapping: {
+      "user-1": {
+        id: "user-1",
+        parent: null,
+        children: [],
+        message: {
+          author: { role: "user" },
+          create_time: 1_700_000_001,
+          content: { content_type: "multimodal_text", parts },
+          metadata: { attachments },
+        },
+      },
+    },
+  };
+}
+
+// The current ChatGPT export: conversations split across numbered files, and
+// each uploaded file stored as `<file id>.dat`.
+function chatgptExport(): Uint8Array {
+  const first = conversation(
+    "With files",
+    [
+      { content_type: "image_asset_pointer", asset_pointer: "sediment://file_img" },
+      { content_type: "image_asset_pointer", asset_pointer: "file-service://file-missing" },
+      "Look at these",
+    ],
+    [
+      { id: "file-csv", name: "scores.csv", mime_type: "text/csv" },
+      { id: "file-zip", name: "bundle.zip", mimeType: "application/zip" },
+    ],
+  );
+  const second = conversation("Second shard", ["Just text"]);
+  return zipSync({
+    "conversations-000.json": strToU8(JSON.stringify([first])),
+    "conversations-001.json": strToU8(JSON.stringify([second])),
+    "file_img.dat": PNG,
+    "file-csv.dat": strToU8(CSV),
+    "file-zip.dat": Uint8Array.from([0x50, 0x4b, 0x03, 0x04, 0]),
+  });
+}
+
+function storedUploads(): string[] {
+  return fs.readdirSync(path.join(directory, "uploads"));
+}
+
+describe("ChatGPT export import", () => {
+  it("imports every shard with the files the export carries", async () => {
+    const result = await importChats("gold", chatgptExport());
+
+    expect(result).toMatchObject({
+      format: "chatgpt",
+      importedChats: 2,
+      importedMessages: 2,
+      importedFiles: 2,
+      skippedFiles: 2,
+    });
+    const titles = sqlite.prepare("SELECT title FROM chats WHERE user_id = 'gold' ORDER BY title").all();
+    expect(titles).toEqual([{ title: "Second shard" }, { title: "With files" }]);
+
+    const { parts } = sqlite
+      .prepare("SELECT m.parts FROM messages m JOIN chats c ON c.id = m.chat_id WHERE c.title = 'With files'")
+      .get() as { parts: string };
+    const [csv, zip, image, missing, text] = JSON.parse(parts);
+    expect(image).toMatchObject({ type: "file", mediaType: "image/png", filename: "image" });
+    expect(missing).toEqual({ type: "text", text: "[Attachment not imported: image]" });
+    expect(csv).toMatchObject({ type: "file", mediaType: "text/csv", filename: "scores.csv" });
+    expect(zip).toEqual({ type: "text", text: "[Attachment not imported: bundle.zip]" });
+    expect(text).toEqual({ type: "text", text: "Look at these" });
+
+    const uploadOf = (url: string) => {
+      const id = url.replace("/api/uploads/", "");
+      const row = sqlite.prepare("SELECT category, extracted_text FROM uploads WHERE id = ? AND user_id = 'gold'").get(id);
+      return { row, bytes: fs.readFileSync(path.join(directory, "uploads", id)) };
+    };
+    const storedImage = uploadOf(image.url);
+    expect(storedImage.row).toEqual({ category: "image", extracted_text: null });
+    expect(new Uint8Array(storedImage.bytes)).toEqual(PNG);
+    expect(uploadOf(csv.url).row).toEqual({ category: "spreadsheet", extracted_text: CSV });
+  });
+
+  it("keeps imported files through the startup orphan sweep", async () => {
+    // Imported uploads carry their original 2023 dates, so the sweep's 24-hour
+    // grace period does not protect them; only their message references do.
+    const imported = sqlite.prepare("SELECT id FROM uploads WHERE user_id = 'gold'").all() as { id: string }[];
+    expect(imported.length).toBeGreaterThan(0);
+    sqlite
+      .prepare(
+        "INSERT INTO uploads (id, user_id, filename, media_type, category, size, created_at) VALUES ('orphan', 'gold', 'old.txt', 'text/plain', 'text', 1, 0)",
+      )
+      .run();
+    fs.writeFileSync(path.join(directory, "uploads", "orphan"), "x");
+
+    await (await import("../db/uploads")).sweepOrphanedUploads();
+
+    const remaining = sqlite.prepare("SELECT id FROM uploads WHERE user_id = 'gold'").all();
+    expect(remaining).toEqual(expect.arrayContaining(imported));
+    expect(remaining).toHaveLength(imported.length);
+    expect(storedUploads()).not.toContain("orphan");
+  });
+
+  it("leaves no stored files behind when the database write fails", async () => {
+    const before = storedUploads();
+    // chats.user_id references user.id, so an unknown user fails the insert.
+    await expect(importChats("nobody", chatgptExport())).rejects.toThrow();
+    expect(storedUploads()).toEqual(before);
+    expect(sqlite.prepare("SELECT count(*) AS n FROM uploads WHERE user_id = 'nobody'").get()).toEqual({ n: 0 });
+  });
+});
