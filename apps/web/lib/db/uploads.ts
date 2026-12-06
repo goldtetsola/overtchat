@@ -53,6 +53,7 @@ export async function getUpload(
 
 const UPLOAD_URL_PREFIX = "/api/uploads/";
 
+const UPLOAD_ID_IN_URL = /\/api\/uploads\/([\w-]+)/g;
 const ORPHAN_GRACE_MS = 24 * 60 * 60 * 1000;
 
 export async function storeFetchedImage(input: {
@@ -121,8 +122,19 @@ export async function sweepOrphanedUploads(): Promise<void> {
     .select({ id: uploads.id })
     .from(uploads)
     .where(lt(uploads.createdAt, cutoff));
+  // One pass over messages instead of a full LIKE scan per upload. An id seen
+  // here is still referenced; any other candidate gets the exact check below.
+  const referencedByMessage = new Set<string>();
+  const parts = db.$client
+    .prepare("SELECT parts FROM messages WHERE parts LIKE ?")
+    .pluck()
+    .iterate(`%${UPLOAD_URL_PREFIX}%`) as IterableIterator<string>;
+  for (const text of parts) {
+    for (const match of text.matchAll(UPLOAD_ID_IN_URL)) referencedByMessage.add(match[1]);
+  }
 
   for (const { id } of candidates) {
+    if (referencedByMessage.has(id)) continue;
     // Serialize eligibility and deletion with snapshot publication. Otherwise a
     // share created between the reference check and DELETE can lose its bytes.
     const deleted = db.transaction((tx) => {
