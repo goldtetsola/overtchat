@@ -248,6 +248,8 @@ describe("native export/import compatibility", () => {
       importedChats: 1,
       importedMessages: 2,
       importedMemories: 0,
+      importedFiles: 0,
+      skippedFiles: 0,
     });
 
     const importedChat = raw

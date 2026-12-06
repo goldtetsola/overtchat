@@ -1401,6 +1401,27 @@ setup and updates may replace manual edits to generated files.
 A `307` redirect to login is normal. For login loops or port conflicts, run
 `overtchat setup` and correct the public URL or port.
 
+## Import a large chat export
+
+**Settings → Data** imports files up to 50 MB. A ChatGPT export with images is
+usually larger. Import it on the server from a source checkout with its
+dependencies installed, using the same Node major version as the app and the
+same operating-system user that owns the data directory. Stop the app first:
+the import writes everything in one transaction, and app writes that wait more
+than five seconds for it fail.
+
+```sh
+cd apps/web
+DATABASE_URL=/path/to/data/chat.db npm run import:chats -- you@example.com ~/chatgpt-export.zip
+```
+
+Back up first. The import adds chats to that account and keeps existing ones,
+so running it twice imports everything twice. Images and uploaded files go to
+`uploads` beside the database. ChatGPT voice recordings are skipped, but their
+transcripts are kept. A file that the upload rules reject, such as a zip,
+becomes a short note in its message. Files that belong to no chat, such as
+ChatGPT Library items, are not imported.
+
 ## Manual source Compose configuration
 
 Use this section when you manage Compose directly from a source checkout.

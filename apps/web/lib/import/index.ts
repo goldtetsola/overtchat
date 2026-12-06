@@ -10,6 +10,7 @@ import {
   chats,
   memories,
   messages,
+  uploads,
   userPersonalization,
 } from "@/lib/db/schema";
 import {
@@ -22,11 +23,12 @@ import {
 import { extractSearchText } from "@/lib/search/extract";
 import { importChatGPT } from "./chatgpt";
 import { importClaude } from "./claude";
+import { removeStoredFiles, storeImportedFiles } from "./files";
 import { importOpenWebUI } from "./openwebui";
 import { importOurs } from "./ours";
 import { sniffFormat } from "./sniff";
-import { ImportError, type ImportedChat, type ImportFormat } from "./types";
-import { isZip, readJsonFromZip } from "./zip";
+import { ImportError, type ImportedChat, type ImportFormat, type ReadEntry } from "./types";
+import { isZip, readZipExport } from "./zip";
 
 export { ImportError } from "./types";
 export type { ImportFormat } from "./types";
@@ -36,6 +38,8 @@ export type ImportResult = {
   importedChats: number;
   importedMessages: number;
   importedMemories: number;
+  importedFiles: number;
+  skippedFiles: number;
 };
 
 type NativePersonalization = {
@@ -43,20 +47,24 @@ type NativePersonalization = {
   memories: MemoryInput[];
 };
 
-function parseBody(bytes: Uint8Array): unknown {
-  if (isZip(bytes)) return readJsonFromZip(bytes);
+function parseBody(bytes: Uint8Array): { data: unknown; readEntry?: ReadEntry } {
+  if (isZip(bytes)) return readZipExport(bytes);
   try {
     const decoder = new TextDecoder("utf-8");
-    return JSON.parse(decoder.decode(bytes));
+    return { data: JSON.parse(decoder.decode(bytes)) };
   } catch {
     throw new ImportError("File is neither valid JSON nor a readable zip.");
   }
 }
 
-function runAdapter(format: ImportFormat, data: unknown): ImportedChat[] {
+function runAdapter(
+  format: ImportFormat,
+  data: unknown,
+  readEntry: ReadEntry | undefined,
+): ImportedChat[] {
   switch (format) {
     case "chatgpt":
-      return importChatGPT(data);
+      return importChatGPT(data, readEntry);
     case "claude":
       return importClaude(data);
     case "openwebui":
@@ -229,28 +237,37 @@ export async function importChats(
   userId: string,
   fileBytes: Uint8Array,
 ): Promise<ImportResult> {
-  const data = parseBody(fileBytes);
+  const { data, readEntry } = parseBody(fileBytes);
   const format = sniffFormat(data);
   if (!format) {
     throw new ImportError(
       "Unrecognized format. Supported: OvertChat, ChatGPT, Claude.ai, OpenWebUI.",
     );
   }
-  const normalized = runAdapter(format, data);
+  const normalized = runAdapter(format, data, readEntry);
   const personalization =
     format === "ours" ? readNativePersonalization(data) : { memories: [] };
-  return db.transaction((tx) => {
-    const counts = writeChats(tx, userId, normalized);
-    const importedMemories = writeNativePersonalization(
-      tx,
-      userId,
-      personalization,
-    );
-    return {
-      format,
-      importedChats: counts.chats,
-      importedMessages: counts.messages,
-      importedMemories,
-    };
-  });
+  const stored = await storeImportedFiles(userId, normalized);
+  try {
+    return db.transaction((tx) => {
+      for (const row of stored.uploads) tx.insert(uploads).values(row).run();
+      const counts = writeChats(tx, userId, stored.chats);
+      const importedMemories = writeNativePersonalization(
+        tx,
+        userId,
+        personalization,
+      );
+      return {
+        format,
+        importedChats: counts.chats,
+        importedMessages: counts.messages,
+        importedMemories,
+        importedFiles: stored.uploads.length,
+        skippedFiles: stored.skipped,
+      };
+    });
+  } catch (err) {
+    removeStoredFiles(stored.uploads);
+    throw err;
+  }
 }

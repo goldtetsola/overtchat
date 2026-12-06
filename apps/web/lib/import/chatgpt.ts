@@ -1,8 +1,10 @@
 import {
   ImportError,
   type ImportedChat,
+  type ImportedFile,
   type ImportedMessage,
   type ImportedPart,
+  type ReadEntry,
 } from "./types";
 
 // Only the fields we care about. ChatGPT's real shape has far more.
@@ -16,6 +18,9 @@ type ChatGPTMessage = {
     text?: string;
     thoughts?: { content?: string }[];
     result?: string;
+  };
+  metadata?: {
+    attachments?: { id?: string; name?: string; mimeType?: string; mime_type?: string }[];
   };
 };
 
@@ -48,8 +53,6 @@ function partsToText(parts: unknown[]): string {
     } else if (p && typeof p === "object") {
       const o = p as Record<string, unknown>;
       if (typeof o.text === "string" && o.text.trim()) out.push(o.text);
-      // Image/audio asset pointers aren't resolvable — leave a marker.
-      else if (typeof o.asset_pointer === "string") out.push("[attachment]");
     }
   }
   return out.join("\n").trim();
@@ -87,6 +90,31 @@ function messageToParts(m: ChatGPTMessage): ImportedPart[] {
   return parts;
 }
 
+// Asset pointers look like `file-service://file-abc` or `sediment://file_abc`;
+// the export stores each file as `<id>.dat`.
+function assetId(pointer: string): string {
+  return pointer.slice(pointer.indexOf("://") + 3);
+}
+
+/** Uploaded files and images, deduplicated by id. Voice audio is skipped; its
+ * transcript is already part of the message text. */
+function messageFiles(m: ChatGPTMessage, readEntry: ReadEntry): ImportedFile[] {
+  const files = new Map<string, ImportedFile>();
+  const add = (id: string, filename: string, mediaType: string | null) => {
+    if (!files.has(id)) files.set(id, { filename, mediaType, read: () => readEntry(`${id}.dat`) });
+  };
+  for (const a of m.metadata?.attachments ?? []) {
+    if (a.id) add(a.id, a.name || a.id, a.mimeType ?? a.mime_type ?? null);
+  }
+  for (const p of m.content?.parts ?? []) {
+    const o = p as Record<string, unknown> | null;
+    if (o?.content_type === "image_asset_pointer" && typeof o.asset_pointer === "string") {
+      add(assetId(o.asset_pointer), "image", null);
+    }
+  }
+  return [...files.values()];
+}
+
 function normalizeRole(r: unknown): "user" | "assistant" | "system" | null {
   if (r === "user" || r === "assistant" || r === "system") return r;
   // "tool" / "function" — drop; we don't have matching part types.
@@ -119,7 +147,7 @@ function pickLeaf(conv: ChatGPTConversation): string | null {
   return ids[ids.length - 1] ?? null;
 }
 
-function convertOne(conv: ChatGPTConversation): ImportedChat | null {
+function convertOne(conv: ChatGPTConversation, readEntry: ReadEntry): ImportedChat | null {
   if (!conv.mapping) return null;
   const leaf = pickLeaf(conv);
   if (!leaf) return null;
@@ -134,10 +162,12 @@ function convertOne(conv: ChatGPTConversation): ImportedChat | null {
     const role = normalizeRole(m.author?.role);
     if (!role) continue;
     const parts = messageToParts(m);
-    if (!parts.length) continue;
+    const files = messageFiles(m, readEntry);
+    if (!parts.length && !files.length) continue;
     messages.push({
       role,
       parts,
+      ...(files.length ? { files } : {}),
       createdAt: tsToDate(m.create_time, chatCreated),
     });
   }
@@ -150,13 +180,17 @@ function convertOne(conv: ChatGPTConversation): ImportedChat | null {
   };
 }
 
-export function importChatGPT(data: unknown): ImportedChat[] {
+/** `readEntry` reads a file from the export zip; a bare JSON upload has none. */
+export function importChatGPT(
+  data: unknown,
+  readEntry: ReadEntry = () => undefined,
+): ImportedChat[] {
   const list: ChatGPTConversation[] = Array.isArray(data)
     ? (data as ChatGPTConversation[])
     : [data as ChatGPTConversation];
   const out: ImportedChat[] = [];
   for (const conv of list) {
-    const chat = convertOne(conv);
+    const chat = convertOne(conv, readEntry);
     if (chat) out.push(chat);
   }
   if (!out.length) throw new ImportError("No usable chats in ChatGPT export.");
