@@ -6,6 +6,7 @@ import {
   type ImportedPart,
   type ReadEntry,
 } from "./types";
+import { convertChatGPTMarkup } from "./chatgpt-markup";
 
 // Only the fields we care about. ChatGPT's real shape has far more.
 type ChatGPTMessage = {
@@ -58,7 +59,10 @@ function partsToText(parts: unknown[]): string {
   return out.join("\n").trim();
 }
 
-function messageToParts(m: ChatGPTMessage): ImportedPart[] {
+function messageToParts(
+  m: ChatGPTMessage,
+  role: "user" | "assistant" | "system",
+): ImportedPart[] {
   const c = m.content;
   if (!c) return [];
   const parts: ImportedPart[] = [];
@@ -86,7 +90,13 @@ function messageToParts(m: ChatGPTMessage): ImportedPart[] {
     body = c.text;
   }
 
-  if (body.trim()) parts.push({ type: "text", text: body });
+  if (body.trim()) {
+    if (role === "assistant" && kind !== "code") {
+      parts.push(...convertChatGPTMarkup(body));
+    } else {
+      parts.push({ type: "text", text: body });
+    }
+  }
   return parts;
 }
 
@@ -161,7 +171,7 @@ function convertOne(conv: ChatGPTConversation, readEntry: ReadEntry): ImportedCh
     if (!m) continue;
     const role = normalizeRole(m.author?.role);
     if (!role) continue;
-    const parts = messageToParts(m);
+    const parts = messageToParts(m, role);
     const files = messageFiles(m, readEntry);
     if (!parts.length && !files.length) continue;
     messages.push({

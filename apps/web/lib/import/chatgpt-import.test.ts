@@ -171,4 +171,65 @@ describe("ChatGPT export import", () => {
     expect(storedUploads()).toEqual(before);
     expect(sqlite.prepare("SELECT count(*) AS n FROM uploads WHERE user_id = 'nobody'").get()).toEqual({ n: 0 });
   });
+
+  it("converts assistant ChatGPT widget markup while leaving user text untouched and updates search", async () => {
+    const widgetConv = {
+      title: "Widget import",
+      create_time: 1_700_000_100,
+      current_node: "asst-1",
+      mapping: {
+        "user-1": {
+          id: "user-1",
+          parent: null,
+          children: ["asst-1"],
+          message: {
+            author: { role: "user" },
+            create_time: 1_700_000_101,
+            content: {
+              content_type: "text",
+              parts: ["Keep raw user tag <badge>UserTag</badge> untouched"],
+            },
+          },
+        },
+        "asst-1": {
+          id: "asst-1",
+          parent: "user-1",
+          children: [],
+          message: {
+            author: { role: "assistant" },
+            create_time: 1_700_000_102,
+            content: {
+              content_type: "text",
+              parts: [
+                "Summary\n\n<Chart content={{\"chartType\":\"bar\",\"meta\":{\"title\":\"Costs\"},\"xKey\":\"k\",\"series\":[{\"dataKey\":\"v\",\"label\":\"GBP\"}],\"data\":[{\"k\":\"Gym\",\"v\":1200}]}} />\n\nDone\ue200cite\ue202turn0search0\ue201",
+              ],
+            },
+          },
+        },
+      },
+    };
+
+    const result = await importChats("gold", strToU8(JSON.stringify([widgetConv])));
+    expect(result.importedChats).toBe(1);
+
+    const rows = sqlite
+      .prepare(
+        "SELECT m.id, m.role, m.parts FROM messages m JOIN chats c ON c.id = m.chat_id WHERE c.title = ? ORDER BY m.created_at",
+      )
+      .all("Widget import") as { id: string; role: string; parts: string }[];
+    expect(rows).toHaveLength(2);
+    expect(JSON.parse(rows[0].parts)).toEqual([
+      { type: "text", text: "Keep raw user tag <badge>UserTag</badge> untouched" },
+    ]);
+
+    const asstParts = JSON.parse(rows[1].parts) as Array<{ type: string; text?: string; input?: { ui: string; text: string } }>;
+    expect(asstParts.some((p) => p.type === "tool-present_openui")).toBe(true);
+    expect(asstParts.filter((p) => p.type === "text").map((p) => p.text).join("\n")).not.toContain("\ue200");
+
+    const fts = sqlite
+      .prepare("SELECT content FROM messages_fts WHERE message_id = ?")
+      .get(rows[1].id) as { content: string } | undefined;
+    expect(fts?.content).toContain("Costs");
+    expect(fts?.content).toContain("Gym");
+  });
 });

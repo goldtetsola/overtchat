@@ -13,6 +13,7 @@
     "test:watch": "vitest",
     "bench:library": "node --conditions=react-server --import tsx scripts/benchmark-library.ts",
     "import:chats": "node --conditions=react-server --import tsx scripts/import-chats.ts",
+    "clean:chatgpt-markup": "node --conditions=react-server --import tsx scripts/clean-chatgpt-markup.ts",
     "test:e2e": "rm -f data/test.db* && playwright test",
     "test:e2e:ui": "rm -f data/test.db* && playwright test --ui",
     "catalog:generate": "tsx scripts/generate-model-catalog.ts",
