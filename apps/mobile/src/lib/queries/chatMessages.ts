@@ -8,9 +8,13 @@ import { queryKeys } from "@/lib/queries/keys";
 
 export type ChatMessagesResponse = {
   messages: UIMessage[];
+  /** When each saved message was sent, in epoch ms. Older servers leave it out. */
+  messageTimes?: Record<string, number>;
   projectId: string | null;
   kind: ChatKind;
   modelConfigId?: string | null;
+  /** The MCP servers the user chose for this chat, once they have. */
+  mcpServerIds?: string[];
 };
 
 export function useChatMessages(chatId: string | null) {

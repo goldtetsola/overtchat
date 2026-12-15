@@ -31,7 +31,7 @@ const mocks = vi.hoisted(() => {
     configuredResearchModel: vi.fn(),
     controlResearchRequest: vi.fn(),
     getServerCapability: vi.fn(),
-    listEffectiveMcpServers: vi.fn(),
+    listChatMcpServers: vi.fn(),
     acquireMcpBinding: vi.fn(),
     releaseMcpBinding: vi.fn(),
     getProject: vi.fn(),
@@ -212,7 +212,7 @@ vi.mock("@/lib/db/serverCapabilities", () => ({
   getServerCapability: mocks.getServerCapability,
 }));
 vi.mock("@/lib/db/mcpServers", () => ({
-  listEffectiveMcpServers: mocks.listEffectiveMcpServers,
+  listChatMcpServers: mocks.listChatMcpServers,
 }));
 vi.mock("@/lib/mcp/manager", () => ({
   acquireMcpBinding: mocks.acquireMcpBinding,
@@ -350,7 +350,7 @@ describe("chat route setup boundary", () => {
     mocks.configuredResearchModel.mockResolvedValue({model: {modelId: "devin/gpt-6-2-sol"}, binding: {mode: "new"}, state: {cancelled: false}});
     mocks.controlResearchRequest.mockResolvedValue(null);
     mocks.getServerCapability.mockReturnValue({ provider: "bundled" });
-    mocks.listEffectiveMcpServers.mockResolvedValue([]);
+    mocks.listChatMcpServers.mockResolvedValue([]);
     mocks.releaseMcpBinding.mockResolvedValue(undefined);
     mocks.acquireMcpBinding.mockResolvedValue({
       tools: {},
@@ -522,7 +522,7 @@ describe("chat route setup boundary", () => {
 
   it("does not mutate chat when MCP preparation fails", async () => {
     const consoleSpy = vi.spyOn(console, "error").mockImplementation(() => {});
-    mocks.listEffectiveMcpServers.mockResolvedValue([{ id: "reference" }]);
+    mocks.listChatMcpServers.mockResolvedValue([{ id: "reference" }]);
     mocks.acquireMcpBinding.mockRejectedValue(
       new Error("MCP configuration failed"),
     );
@@ -533,6 +533,34 @@ describe("chat route setup boundary", () => {
     expect(mocks.commitChatTurn).not.toHaveBeenCalled();
     expect(mocks.cancelRegister).not.toHaveBeenCalled();
     consoleSpy.mockRestore();
+  });
+
+  it("gives a turn the MCP servers chosen for its chat", async () => {
+    const selection = () => mocks.listChatMcpServers.mock.calls.at(-1)?.[2];
+    const stored = () => mocks.commitChatTurn.mock.calls.at(-1)?.[0].mcpServerIds;
+
+    // Nobody chose: the servers on in the user's settings.
+    await POST(request());
+    expect(selection()).toBeNull();
+    expect(stored()).toBeUndefined();
+
+    // The chat has a choice and this client says nothing: the chat's.
+    mocks.getChat.mockResolvedValue({
+      ...existingChat(),
+      mcpServerIds: ["home"],
+    });
+    await POST(request());
+    expect(selection()).toEqual(["home"]);
+    expect(stored()).toBeUndefined();
+
+    // The client chose again: its choice, which the turn saves.
+    mocks.parseChatRequest.mockResolvedValue({
+      ...parsedRequest,
+      mcpServerIds: [],
+    });
+    await POST(request());
+    expect(selection()).toEqual([]);
+    expect(stored()).toEqual([]);
   });
 
   it("rejects disabled configurations before provider preparation", async () => {
@@ -2017,7 +2045,7 @@ describe("chat route setup boundary", () => {
       webSearchEnabled: false,
       forceSearch: true,
     });
-    mocks.listEffectiveMcpServers.mockResolvedValue([{ id: "reference" }]);
+    mocks.listChatMcpServers.mockResolvedValue([{ id: "reference" }]);
     mocks.acquireMcpBinding.mockResolvedValue({
       tools: mcpTools,
       release: mocks.releaseMcpBinding,
@@ -2055,7 +2083,7 @@ describe("chat route setup boundary", () => {
 
   it("releases an MCP binding when the atomic chat claim fails", async () => {
     const consoleSpy = vi.spyOn(console, "error").mockImplementation(() => {});
-    mocks.listEffectiveMcpServers.mockResolvedValue([{ id: "reference" }]);
+    mocks.listChatMcpServers.mockResolvedValue([{ id: "reference" }]);
     mocks.commitChatTurn.mockImplementation(() => {
       throw new Error("database unavailable");
     });

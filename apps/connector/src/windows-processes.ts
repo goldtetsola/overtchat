@@ -7,6 +7,7 @@ import {
   powershellCommand,
   powershellLiteral,
   runHostControl,
+  runPowershellJson,
 } from "./host-environment.js";
 
 export type WindowsProcessBackend = {
@@ -22,20 +23,19 @@ export async function windowsProcessTable(
   target: HostTarget,
   signal?: AbortSignal,
 ) {
-  const output = await runHostControl(
+  const rows = await runPowershellJson(
     target,
-    powershellCommand(`
+    `
 $ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'
 $rows = @(Get-CimInstance Win32_Process | ForEach-Object {
   if ($_.CreationDate) {
     @{pid=[int]$_.ProcessId;ppid=[int]$_.ParentProcessId;pgid=0;state='R';started=$_.CreationDate.ToUniversalTime().ToString('o');command=[string]$_.CommandLine}
   }
 })
-ConvertTo-Json -InputObject $rows -Compress
-`),
+ConvertTo-AsciiJson $rows
+`,
     signal,
   );
-  const rows: unknown = JSON.parse(output);
   if (
     !Array.isArray(rows) ||
     !rows.every(
