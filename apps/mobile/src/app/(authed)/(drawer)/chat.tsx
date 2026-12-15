@@ -2,10 +2,13 @@ import { Ionicons } from "@expo/vector-icons";
 import { useChat } from "@ai-sdk/react";
 import {
   ChatReplyTransport,
+  buildChatHandoffContext,
+  chatMcpServers,
   hasScheduledTaskChange,
   hasSuccessfulMemoryMutation,
   modelSupportsChatReasoningLevel,
   modelSupportsToolCalling,
+  toggleChatMcpServer,
   type OpenUIAction,
   type ChatReasoningLevel,
   type ChatRequestAction,
@@ -13,7 +16,7 @@ import {
 import { i18n } from "@overtchat/shared/i18n";
 import { useTranslation } from "react-i18next";
 import type { BottomSheetModal } from "@gorhom/bottom-sheet";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import * as DocumentPicker from "expo-document-picker";
 import * as Crypto from "expo-crypto";
 import * as ImagePicker from "expo-image-picker";
@@ -44,6 +47,10 @@ import {
 } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AddToChatSheet } from "@/components/chat/AddToChatSheet";
+import {
+  McpServersSheet,
+  type McpServersSheetRef,
+} from "@/components/chat/McpServersSheet";
 import { ChatUsageButton } from "@/components/chat/ChatUsageButton";
 import {
   ChatUsageSheet,
@@ -71,6 +78,8 @@ import {
 import { authFetch, getApiBase } from "@/lib/api";
 import { useAuthSession } from "@/lib/auth/client";
 import { useCapabilities } from "@/lib/queries/capabilities";
+import { useSettingsQuery } from "@/lib/queries/settings";
+import type { AvailableMcpServer } from "@overtchat/shared/admin-settings";
 import { useChatUsageSummary } from "@/lib/chat/useChatUsageSummary";
 import { imageOptionsFromMetadata, type ImageGenerationOptions } from "@overtchat/shared";
 import { useAttachments, type PickedFile } from "@/lib/chat/useAttachments";
@@ -79,6 +88,9 @@ import { useChatQueue } from "@/lib/chat/useChatQueue";
 import { replyLifecycle } from "@/lib/chat/replyLifecycle";
 import { useChatGeneration } from "@/lib/chat/useChatGeneration";
 import { useChatMessages } from "@/lib/queries/chatMessages";
+import { fetchAgentConnections } from "@/lib/queries/agents";
+import { hasSeveralAgentFolders, recentAgentSetups } from "@/lib/agents/setups";
+import { writeAgentDraft } from "@/lib/agents/drafts";
 import { useModelConfigs } from "@/lib/queries/modelConfigs";
 import { useOptionalProject } from "@/lib/queries/projects";
 import type { ChatListItem } from "@/lib/queries/chats";
@@ -193,6 +205,7 @@ function ChatGate({
       isNew={isNew}
       initialMessages={hydration?.messages}
       initialModelId={hydration?.modelConfigId}
+      initialMcpServerIds={hydration?.mcpServerIds}
       projectId={isNew ? newChatProjectId : (hydration?.projectId ?? null)}
     />
   );
@@ -200,6 +213,7 @@ function ChatGate({
 
 function ChatSurface({
   initialModelId,
+  initialMcpServerIds,
   chatId,
   isNew,
   initialMessages,
@@ -209,6 +223,8 @@ function ChatSurface({
   isNew: boolean;
   initialMessages: UIMessage[] | undefined;
   initialModelId?: string | null;
+  /** The MCP servers the user chose for this chat, once they have. */
+  initialMcpServerIds?: string[];
   projectId: string | null;
 }) {
   const { colors, fonts } = useTheme();
@@ -219,6 +235,7 @@ function ChatSurface({
   const keyboardVisible = useKeyboardState((state) => state.isVisible);
   const { startNewChat, openChat } = useChatSession();
   const forkChat = useForkChat();
+  const handingOff = useRef(false);
   const qc = useQueryClient();
   const baseURL = useMemo(() => getApiBase(), []);
   const session = useAuthSession();
@@ -232,10 +249,20 @@ function ChatSurface({
     isPending: modelsPending,
     error: modelsError,
   } = useModelConfigs();
+  const [hasSavedHistory, setHasSavedHistory] = useState(!isNew);
   const {
+    data: savedHistory,
     refreshing: refreshingMessages,
     refresh: refreshMessages,
-  } = useChatMessages(isNew ? null : chatId);
+  } = useChatMessages(hasSavedHistory ? chatId : null);
+  // A reply that finishes here is stamped with the clock so its time shows at
+  // once; the saved time replaces the stamp when the history reloads.
+  const [finishedTimes, setFinishedTimes] = useState<Record<string, number>>({});
+  const savedTimes = savedHistory?.messageTimes;
+  const messageTimes = useMemo(
+    () => ({ ...finishedTimes, ...savedTimes }),
+    [finishedTimes, savedTimes],
+  );
 
   const { data: project } = useOptionalProject(projectId);
   const [selectedId, setSelectedId] = useSelectedModel(
@@ -251,6 +278,25 @@ function ChatSurface({
   const [chatPersisted, setChatPersisted] = useState(!isNew);
   const pinningSupported = capabilitiesData?.capabilities.chatPinning === true;
   const forkingSupported = capabilitiesData?.capabilities.chatForking === true;
+  // A chat follows the MCP servers the user has on in their settings until
+  // they switch one here. The chat then keeps its own list, which the next
+  // message saves with it. A server from before this would ignore the
+  // choice, so none is offered there.
+  const mcpChoiceSupported =
+    capabilitiesData?.capabilities.chatMcpServers === true;
+  const { data: mcpPreferences } = useSettingsQuery<{
+    mcpServers: AvailableMcpServer[];
+  }>("/mcp-server-preferences");
+  const [mcpChoice, setMcpChoice] = useState<readonly string[] | null>(
+    initialMcpServerIds ?? null,
+  );
+  const mcpServers = useMemo(
+    () =>
+      mcpChoiceSupported
+        ? chatMcpServers(mcpPreferences?.mcpServers ?? [], mcpChoice)
+        : [],
+    [mcpChoice, mcpChoiceSupported, mcpPreferences],
+  );
   const { data: chatList } = useChats();
   // The drawer's list is the source for title, pin state, and project. A chat
   // that just persisted may not be listed yet; fall back to what we know.
@@ -273,6 +319,7 @@ function ChatSurface({
   const reasoningLevels = useReasoningLevels();
   const pickerRef = useRef<ModelPickerSheetRef>(null);
   const addSheetRef = useRef<BottomSheetModal>(null);
+  const mcpSheetRef = useRef<McpServersSheetRef>(null);
   const usageSheetRef = useRef<ChatUsageSheetRef>(null);
 
   const transport = useMemo(
@@ -330,7 +377,7 @@ function ChatSurface({
         ),
       );
     },
-    onFinish: ({ message, isAbort }) => {
+    onFinish: ({ message, isAbort, isError, isDisconnect }) => {
       setMessages((current) =>
         current.filter(
           (m) =>
@@ -346,6 +393,10 @@ function ChatSurface({
         void qc.invalidateQueries({ queryKey: queryKeys.personalization() });
       }
       if (isAbort) return;
+      if (!isError && !isDisconnect) {
+        setHasSavedHistory(true);
+        setFinishedTimes((times) => ({ ...times, [message.id]: Date.now() }));
+      }
       setChatPersisted(true);
       void qc.invalidateQueries({ queryKey: queryKeys.chats() });
       void qc.invalidateQueries({ queryKey: queryKeys.chatMessages(chatId) });
@@ -354,6 +405,7 @@ function ChatSurface({
   });
 
   const handleGenerationSettled = useCallback(() => {
+    setHasSavedHistory(true);
     setChatPersisted(true);
     void qc.invalidateQueries({ queryKey: queryKeys.chats() });
     void qc.invalidateQueries({ queryKey: queryKeys.chatMessages(chatId) });
@@ -707,6 +759,8 @@ function ChatSurface({
       codeExecutionSupported: true,
       gmailComposeSupported: true,
       scheduledTasksSupported: true,
+      // Sent once the user has chosen for this chat, which then keeps it.
+      ...(mcpChoice ? { mcpServerIds: mcpChoice } : {}),
       ...(imageAvailable && imageRequest ? { imageGeneration: imageRequest } : {}),
       // Older self-hosted servers only understand the persisted-toggle name.
       // New servers give `forceSearch` precedence and discard this alias.
@@ -832,6 +886,98 @@ function ChatSurface({
     );
   }
 
+  // Handing off needs an agent to hand to. The drawer refreshes this list
+  // while it is open; here it is read once, without polling.
+  const { data: hasAgentSetups = false } = useQuery({
+    queryKey: queryKeys.agentConnections(baseURL),
+    queryFn: fetchAgentConnections,
+    enabled: isAdmin,
+    staleTime: Infinity,
+    retry: false,
+    select: (connections) =>
+      connections.some((connection) => connection.workspaces.length > 0),
+  });
+
+  function handleHandOff(messageId: string) {
+    if (voice.busy || streaming || !chatPersisted || handingOff.current) return;
+    handingOff.current = true;
+    void startHandOff(messageId)
+      .catch(() =>
+        toastError(
+          t("chat.messages.handOffFailed"),
+          t("chat.errors.tryAgain"),
+        ),
+      )
+      .finally(() => {
+        handingOff.current = false;
+      });
+  }
+
+  async function startHandOff(messageId: string) {
+    let connections: Awaited<ReturnType<typeof fetchAgentConnections>>;
+    try {
+      connections = await qc.fetchQuery({
+        queryKey: queryKeys.agentConnections(baseURL),
+        queryFn: fetchAgentConnections,
+      });
+    } catch {
+      toastError(
+        t("chat.messages.handOffFailed"),
+        t("chat.errors.tryAgain"),
+      );
+      return;
+    }
+    const setups = recentAgentSetups(connections, t);
+    const target = setups[0];
+    if (!target) {
+      toastError(
+        t("chat.messages.handOffNoAgents"),
+        t("chat.messages.handOffNoAgentsHint"),
+      );
+      return;
+    }
+    const context = buildChatHandoffContext(
+      messages,
+      messageId,
+      chatItem.title ?? undefined,
+    );
+    if (!context.ok) {
+      toastError(
+        t("chat.messages.handOffFailed"),
+        t("chat.messages.handOffMessageMissing"),
+      );
+      return;
+    }
+    const draftId = Crypto.randomUUID();
+    const stored = writeAgentDraft(`fork:${draftId}`, session.data?.user.id, {
+      message: "",
+      images: [],
+      forkContext: {
+        text: context.text,
+        launchConfig: {},
+        ...(context.title ? { title: context.title } : {}),
+      },
+    });
+    if (!stored) {
+      toastError(
+        t("chat.messages.handOffFailed"),
+        t("chat.errors.tryAgain"),
+      );
+      return;
+    }
+    router.navigate({
+      pathname: "/agents",
+      params: {
+        workspace: target.workspaceId,
+        provider: target.provider,
+        fork: draftId,
+        // The most recent folder is only a guess; offer the others, if any.
+        chooseWorkspace: hasSeveralAgentFolders(setups) ? "1" : "0",
+        handoff: "1",
+      },
+    });
+  }
+
   function handleSaveEdit(
     messageId: string,
     text: string,
@@ -884,6 +1030,7 @@ function ChatSurface({
   const regenerateMessage = useStableEvent(handleRegenerate);
   const continueMessage = useStableEvent(handleContinue);
   const forkMessage = useStableEvent(handleFork);
+  const handOffMessage = useStableEvent(handleHandOff);
   const submitOpenUIAction = useStableEvent((action: OpenUIAction) =>
     handleSubmit(action.message, [], action),
   );
@@ -1001,6 +1148,7 @@ function ChatSurface({
         <MessageList
           contextStatus={contextStatus}
           messages={messages}
+          messageTimes={messageTimes}
           streaming={streaming}
           status={status}
           error={error}
@@ -1021,6 +1169,9 @@ function ChatSurface({
           onRegenerate={regenerateMessage}
           onContinue={continueMessage}
           onFork={forkingSupported ? forkMessage : undefined}
+          onHandOff={
+            hasAgentSetups && chatPersisted ? handOffMessage : undefined
+          }
           onImageReference={
             !voice.busy && imageAvailable && imageCapability?.supportsEditing !== false
               ? referenceImage
@@ -1144,6 +1295,25 @@ function ChatSurface({
         onToggleOpenUIRequested={(next) => {
           if (!voice.busy) setOpenuiRequested(next);
         }}
+        mcpServerCount={mcpServers.length}
+        mcpActiveCount={mcpServers.filter((server) => server.active).length}
+        mcpUnavailableReason={
+          voice.busy
+            ? t("chat.composer.unavailable.mcpVoice")
+            : openuiAvailable
+              ? undefined
+              : t("chat.composer.unavailable.mcpModel")
+        }
+        onOpenMcpServers={() => {
+          addSheetRef.current?.dismiss();
+          mcpSheetRef.current?.present();
+        }}
+      />
+
+      <McpServersSheet
+        ref={mcpSheetRef}
+        servers={mcpServers}
+        onToggle={(id) => setMcpChoice(toggleChatMcpServer(mcpServers, id))}
       />
 
       <ChatUsageSheet ref={usageSheetRef} usage={usage} />

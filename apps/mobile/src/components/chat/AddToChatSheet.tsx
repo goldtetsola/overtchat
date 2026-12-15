@@ -35,6 +35,12 @@ export const AddToChatSheet = forwardRef<
     openuiUnavailableReason?: string;
     openuiRequested?: boolean;
     onToggleOpenUIRequested?: (next: boolean) => void;
+    /** How many MCP servers the user may use; the row is hidden at zero. */
+    mcpServerCount?: number;
+    mcpActiveCount?: number;
+    /** Why this chat cannot switch MCP servers, when it cannot. */
+    mcpUnavailableReason?: string;
+    onOpenMcpServers?: () => void;
     onPickTool?: (tool: ToolKey) => void;
   }
 >(function AddToChatSheet(
@@ -48,6 +54,10 @@ export const AddToChatSheet = forwardRef<
     openuiUnavailableReason = "",
     openuiRequested = false,
     onToggleOpenUIRequested,
+    mcpServerCount = 0,
+    mcpActiveCount = 0,
+    mcpUnavailableReason,
+    onOpenMcpServers,
     onPickTool,
   },
   ref,
@@ -231,9 +241,92 @@ export const AddToChatSheet = forwardRef<
             thumbColor={colors.background}
           />
         </View>
-        {imageAvailable && <Pressable accessibilityRole="button" onPress={onCreateImage} style={{ padding: 12, opacity: imageAvailable ? 1 : 0.5 }}>
-          <Text style={{ color: colors.popoverForeground, fontFamily: fonts.sansMedium }}>{t("chat.composer.createImage")}</Text>
-        </Pressable>}
+        {mcpServerCount > 0 ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ disabled: Boolean(mcpUnavailableReason) }}
+            disabled={Boolean(mcpUnavailableReason)}
+            onPress={onOpenMcpServers}
+            style={({ pressed }) => [
+              styles.toggleRow,
+              {
+                backgroundColor: colors.muted,
+                borderRadius: radii.lg,
+                opacity: mcpUnavailableReason ? 0.5 : pressed ? 0.85 : 1,
+              },
+            ]}
+          >
+            <Ionicons
+              name="server-outline"
+              size={18}
+              color={colors.popoverForeground}
+            />
+            <View style={styles.toggleCopy}>
+              <Text
+                style={[
+                  styles.toggleLabel,
+                  {
+                    color: colors.popoverForeground,
+                    fontFamily: fonts.sansMedium,
+                  },
+                ]}
+              >
+                {t("chat.composer.mcpServers")}
+              </Text>
+              <Text
+                style={[
+                  styles.unavailableLabel,
+                  {
+                    color: colors.mutedForeground,
+                    fontFamily: fonts.sansRegular,
+                  },
+                ]}
+              >
+                {mcpUnavailableReason ??
+                  t("chat.composer.mcpServersOn", {
+                    active: mcpActiveCount,
+                    total: mcpServerCount,
+                  })}
+              </Text>
+            </View>
+            <Ionicons
+              name="chevron-forward"
+              size={16}
+              color={colors.mutedForeground}
+            />
+          </Pressable>
+        ) : null}
+        {imageAvailable ? (
+          <Pressable
+            accessibilityRole="button"
+            onPress={onCreateImage}
+            style={({ pressed }) => [
+              styles.toggleRow,
+              {
+                backgroundColor: colors.muted,
+                borderRadius: radii.lg,
+                opacity: pressed ? 0.85 : 1,
+              },
+            ]}
+          >
+            <Ionicons
+              name="image-outline"
+              size={18}
+              color={colors.popoverForeground}
+            />
+            <Text
+              style={[
+                styles.toggleLabel,
+                {
+                  color: colors.popoverForeground,
+                  fontFamily: fonts.sansMedium,
+                },
+              ]}
+            >
+              {t("chat.composer.createImage")}
+            </Text>
+          </Pressable>
+        ) : null}
       </BottomSheetView>
     </BottomSheetModal>
   );
@@ -255,6 +348,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 12,
+    minHeight: 52,
     paddingHorizontal: 14,
     paddingVertical: 10,
   },

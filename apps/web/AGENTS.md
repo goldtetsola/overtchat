@@ -100,6 +100,20 @@ one reply. Message IDs are unique across chats, so the copies take new ones:
 anything a message stores about another message by ID must be carried over in
 `lib/chat/fork.ts`, as the interface action and the context checkpoint are.
 
+A handoff (`buildChatHandoffContext` in `@overtchat/shared`) turns a chat's
+messages up to one reply into the context of a new agent session. It reuses the
+agent fork's draft slot and `/agents/new`, but passes `handoff=1` so the agent
+can still be chosen: unlike a fork, it has none yet. Only administrators with
+an agent workspace can hand off, as agent sessions run commands on the
+connector's machine. A chat loads its history in pages, so the context must be
+built from the complete list, not just the messages already on screen.
+
+Attached history travels inside the first prompt, since that is what a provider
+stores. `splitAgentPromptHistory` in `@overtchat/agent-bridge` tells it from
+what was typed by its heading and `AGENT_HISTORY_END`, and the transcript, the
+session title, the session list and find all read the typed part through it. A
+builder of attached history must keep both markers.
+
 A saved chat's reply is published to `lib/streams/reply-events.ts` as it is
 generated, and runs to its end whoever is reading. A send that accepts JSON is
 answered with a receipt naming the reply (`{ streamId }`); the client then reads
@@ -168,7 +182,11 @@ MCP input is validated in `lib/mcp/schema.ts`. STDIO configuration remains
 structured as command, arguments, environment, passthrough, and working
 directory. `lib/mcp/manager.ts` scopes runtimes by user and chat; release
 bindings after generation and preserve invalidation, idle-close, and
-chat-deletion cleanup.
+chat-deletion cleanup. A turn is given the servers its chat chose
+(`chats.mcp_server_ids`, set by a request's `mcpServerIds`); a chat without a
+choice follows the user's own settings. A client that sends none leaves the
+chat's choice alone. Tools an administrator switched off
+(`mcp_servers.disabled_tools`) are never bound, for anyone.
 
 ## Agent Connections
 
