@@ -1,6 +1,6 @@
 import "server-only";
 import { listModelConfigs, modelConfigForUser } from "@/lib/db/modelConfigs";
-import { listEffectiveMcpServers } from "@/lib/db/mcpServers";
+import { listChatMcpServers } from "@/lib/db/mcpServers";
 import { httpHeaders } from "@/lib/mcp/client";
 import { ChatRequestError } from "@/lib/chat/request";
 import { connectionHeaders } from "@/lib/providers/server/request-headers";
@@ -53,7 +53,7 @@ export async function configuredResearchModel(input: {
     };
   }
   const fallbacks: Record<string, {url: string; headers: Record<string, string>}> = {};
-  for (const server of await listEffectiveMcpServers(input.userId, input.role)) {
+  for (const server of await listChatMcpServers(input.userId, input.role, null)) {
     const name = server.name.toLowerCase();
     const provider = name === "firecrawl" ? "firecrawl" : name === "exa" ? "exa" : null;
     if (provider && server.config.transport === "http") {

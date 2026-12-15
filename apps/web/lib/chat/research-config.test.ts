@@ -2,7 +2,7 @@ import {afterEach, expect, it, vi} from "vitest";
 const mocks = vi.hoisted(() => ({models: vi.fn(), servers: vi.fn(), headers: vi.fn()}));
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/db/modelConfigs", () => ({listModelConfigs: mocks.models, modelConfigForUser: (row: unknown) => row}));
-vi.mock("@/lib/db/mcpServers", () => ({listEffectiveMcpServers: mocks.servers}));
+vi.mock("@/lib/db/mcpServers", () => ({listChatMcpServers: mocks.servers}));
 vi.mock("@/lib/mcp/client", () => ({httpHeaders: mocks.headers}));
 import {configuredResearchModel} from "./research-config";
 import {RESEARCH_ROUTES} from "./research-model";
