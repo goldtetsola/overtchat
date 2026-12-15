@@ -2,10 +2,10 @@ import type { LanguageModelV4, LanguageModelV4StreamPart } from "@ai-sdk/provide
 import type { UIMessage } from "ai";
 
 export const RESEARCH_ROUTES = {
-  planner: "devin/claude-fable-5-2",
-  researcher: "devin/gemini-4-neon",
-  verifier: "devin/gpt-6-2-astra",
-  writer: "devin/gpt-6-2-sol",
+  planner: "gemini-neon",
+  researcher: "gemini-hydrogen",
+  verifier: "gemini-carbon",
+  writer: "gemini-neon",
 } as const;
 
 export function researchCommand(text: string): string | null {
