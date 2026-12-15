@@ -43,7 +43,7 @@ async def run(input_path):
         counts[key] += 1
 
     clients = {role: AsyncOpenAI(base_url=config['baseUrl'], api_key=config.get('apiKey') or 'none',
-                                 default_headers=config.get('headers'), timeout=360, max_retries=1)
+                                 default_headers=config.get('headers'), timeout=540, max_retries=1)
                for role, config in models.items()}
 
     async def retrieve(payload):
