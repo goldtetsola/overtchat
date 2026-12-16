@@ -9,6 +9,7 @@ import {
   MCP_TOOL_TIMEOUT_MS,
   mcpSetupSignal,
 } from "@/lib/mcp/client";
+import { boundMcpToolOutput } from "@/lib/mcp/output-bounds";
 
 type ConnectionState = { connected: boolean };
 
@@ -55,7 +56,7 @@ function desiredRevision(servers: McpServerRow[]): string {
   );
 }
 
-function timeoutTool(tool: ToolSet[string]): ToolSet[string] {
+export function wrapMcpTool(tool: ToolSet[string]): ToolSet[string] {
   const execute = tool.execute;
   if (!execute) return tool;
 
@@ -66,7 +67,7 @@ function timeoutTool(tool: ToolSet[string]): ToolSet[string] {
       const abortSignal = options.abortSignal
         ? AbortSignal.any([options.abortSignal, timeoutSignal])
         : timeoutSignal;
-      return execute(input, { ...options, abortSignal });
+      return boundMcpToolOutput(await execute(input, { ...options, abortSignal }));
     },
   } as ToolSet[string];
 }
@@ -121,7 +122,7 @@ export async function connectMcpServer(
     const converted = client.toolsFromDefinitions(definitions);
     const rawTools: ToolSet = {};
     for (const [name, tool] of Object.entries(converted)) {
-      rawTools[name] = timeoutTool(tool as ToolSet[string]);
+      rawTools[name] = wrapMcpTool(tool as ToolSet[string]);
     }
     return new McpConnection(
       mcpConnectionRevision(server),

@@ -17,6 +17,10 @@ import {
 } from "ai";
 import { ChatContextManager } from "@/lib/chat/compaction";
 import {
+  resolveCompactionModel,
+  type ResolvedCompactionModel,
+} from "@/lib/chat/compaction-model";
+import {
   countTextTokens,
   countToolTokens,
   resolveContextBudget,
@@ -108,6 +112,7 @@ import {
   type CompletedGenerationUsage,
   type CompletedImageUsage,
 } from "@/lib/db/chatTurns";
+import { tryRecordGenerationUsage } from "@/lib/db/generationUsage";
 import { inlineUploads } from "@/lib/db/uploads";
 import {
   attachmentTokenBudget,
@@ -127,7 +132,11 @@ import {
   codeExecutionPrompt,
   createCodeExecutionTools,
 } from "@/lib/sandbox/tools";
-import { getModelConfig, modelConfigForUser } from "@/lib/db/modelConfigs";
+import {
+  getModelConfig,
+  getTaskModelConfig,
+  modelConfigForUser,
+} from "@/lib/db/modelConfigs";
 import { researchCommand, researchConversation } from "@/lib/chat/research-model";
 import { configuredResearchModel, controlResearchRequest } from "@/lib/chat/research-config";
 import { getProject } from "@/lib/db/projects";
@@ -864,6 +873,7 @@ export async function runChat(
     const streamInclude = includeProviderActivity
       ? { rawChunks: true as const }
       : undefined;
+    let compactionModel: ResolvedCompactionModel | undefined;
     const contextManager = contextBudget
       ? new ChatContextManager({
           ...contextBudget,
@@ -893,26 +903,95 @@ export async function runChat(
             else pendingContextStatuses.push(status);
           },
           async summarize({ prompt, maxOutputTokens }) {
-            const result = await generateText({
-              model,
-              prompt,
-              maxOutputTokens,
-              providerOptions: withSummaryOutputBudget(
-                requestProviderOptions,
+            compactionModel ??= resolveCompactionModel({
+              chatModelConfig: modelConfig,
+              chatContextWindow: contextWindow,
+              chatBudget: contextBudget,
+              taskModelConfig: getTaskModelConfig(),
+              chatId,
+              fallbackModel: model,
+              fallbackProviderOptions: requestProviderOptions,
+            });
+            const runSummary = (target: ResolvedCompactionModel) =>
+              generateText({
+                model: target.model,
+                prompt,
                 maxOutputTokens,
-              ),
-              abortSignal,
-              maxRetries: 0,
-            });
-            summaryUsages.push(result.usage);
+                providerOptions: withSummaryOutputBudget(
+                  target.providerOptions,
+                  maxOutputTokens,
+                ),
+                abortSignal,
+                maxRetries: 0,
+              });
+            let result;
+            try {
+              result = await runSummary(compactionModel);
+            } catch (error) {
+              if (
+                abortSignal.aborted ||
+                compactionModel.modelConfig.id === modelConfig.id
+              ) {
+                throw error;
+              }
+              console.warn(
+                `[chat-compaction] Task model ${JSON.stringify(compactionModel.modelConfig.model)} failed; falling back to chat model:`,
+                error,
+              );
+              compactionModel = resolveCompactionModel({
+                chatModelConfig: modelConfig,
+                chatContextWindow: contextWindow,
+                chatBudget: contextBudget,
+                taskModelConfig: null,
+                chatId,
+                fallbackModel: model,
+                fallbackProviderOptions: requestProviderOptions,
+              });
+              result = await runSummary(compactionModel);
+            }
+            const usedModel = compactionModel.modelConfig;
             const cost = estimateGenerationCost({
-              providerId: modelConfig.providerId,
-              model: modelConfig.model,
+              providerId: usedModel.providerId,
+              model: usedModel.model,
               usage: result.usage,
-              pricing: modelConfig.pricing,
+              pricing: usedModel.pricing,
             });
-            if (cost) stepCosts.push(cost);
-            else hasUnpricedStep = true;
+            if (!manualCompaction && usedModel.id !== modelConfig.id) {
+              const tokenUsage = [
+                result.usage.inputTokens,
+                result.usage.inputTokenDetails.noCacheTokens,
+                result.usage.outputTokens,
+                result.usage.inputTokenDetails.cacheReadTokens,
+                result.usage.inputTokenDetails.cacheWriteTokens,
+                result.usage.totalTokens,
+              ];
+              if (!temporary && tokenUsage.some((value) => value !== undefined)) {
+                tryRecordGenerationUsage({
+                  id: crypto.randomUUID(),
+                  userId,
+                  chatId,
+                  context: "chat",
+                  occurredAt: new Date(),
+                  providerId: usedModel.providerId,
+                  model: usedModel.model,
+                  inputTokens: result.usage.inputTokens,
+                  uncachedInputTokens:
+                    result.usage.inputTokenDetails.noCacheTokens,
+                  outputTokens: result.usage.outputTokens,
+                  cacheReadTokens:
+                    result.usage.inputTokenDetails.cacheReadTokens,
+                  cacheWriteTokens:
+                    result.usage.inputTokenDetails.cacheWriteTokens,
+                  totalTokens: result.usage.totalTokens,
+                  finishReason: result.finishReason,
+                  ...(cost ?? {}),
+                });
+              }
+            } else {
+              summaryUsages.push(result.usage);
+              if (cost) stepCosts.push(cost);
+              else hasUnpricedStep = true;
+            }
             return result.text;
           },
         })
@@ -1163,10 +1242,14 @@ export async function runChat(
                       ? (promptCacheStrategy.cacheControl.ttl ?? "5m")
                       : undefined,
                 });
+          const usageModelConfig =
+            manualCompaction && compactionModel
+              ? compactionModel.modelConfig
+              : modelConfig;
           completedGenerationUsage = {
             occurredAt: new Date(finishedAt),
-            providerId: modelConfig.providerId,
-            model: modelConfig.model,
+            providerId: usageModelConfig.providerId,
+            model: usageModelConfig.model,
             inputTokens: sum((usage) => usage.inputTokens),
             uncachedInputTokens: sum(
               (usage) => usage.inputTokenDetails.noCacheTokens,

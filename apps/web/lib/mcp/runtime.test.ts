@@ -9,7 +9,9 @@ import {
   McpConnection,
   McpRuntime,
   mcpConnectionRevision,
+  wrapMcpTool,
 } from "./runtime";
+import { DEFAULT_MCP_OUTPUT_MAX_CHARS } from "./output-bounds";
 
 function server(
   id: string,
@@ -284,5 +286,26 @@ describe("conversation MCP runtime", () => {
 
     await binding.release();
     expect(connected.close).toHaveBeenCalledOnce();
+  });
+
+  it("bounds oversized MCP tool execution outputs at the runtime boundary", async () => {
+    const rawTool = {
+      description: "Fetch emails",
+      execute: vi.fn().mockResolvedValue({
+        content: [{ type: "text", text: "A".repeat(200_000) }],
+        isError: false,
+      }),
+    } as unknown as ToolSet[string];
+
+    const wrapped = wrapMcpTool(rawTool);
+    const result = (await wrapped.execute!(
+      {},
+      { toolCallId: "tc-1", messages: [], context: undefined },
+    )) as { content: Array<{ type: string; text: string }>; isError: boolean };
+
+    expect(result.isError).toBe(false);
+    const totalText = result.content.reduce((sum, block) => sum + block.text.length, 0);
+    expect(totalText).toBeLessThanOrEqual(DEFAULT_MCP_OUTPUT_MAX_CHARS);
+    expect(result.content.at(-1)?.text).toContain("Truncated MCP tool output");
   });
 });
