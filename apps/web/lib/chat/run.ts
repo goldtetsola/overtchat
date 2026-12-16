@@ -1102,7 +1102,7 @@ export async function runChat(
       !temporary &&
       !manualCompaction &&
       !options.unattended &&
-      researchQuery === null &&
+      !options.researchRecovery &&
       (existingChat?.title ?? null) === null
     ) {
       // The reply does not wait for the title: a slow title model would keep
@@ -1111,7 +1111,7 @@ export async function runChat(
       void ensureChatTitle({
         chatId,
         userId,
-        fallbackModelConfig: modelConfig,
+        fallbackModelConfig: modelConfig.enabled ? modelConfig : null,
       });
     }
 
