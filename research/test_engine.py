@@ -71,8 +71,51 @@ class FramingTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(len(requests), 1)
         self.assertEqual(requests[0]['model'], 'gemini-neon')
-        self.assertEqual(requests[0]['reasoning_effort'], 'high')
+        self.assertEqual(requests[0]['reasoning_effort'], 'medium')
+        self.assertEqual(requests[0]['max_tokens'], 32768)
+        self.assertEqual(requests[0]['messages'][0]['role'], 'system')
         self.assertEqual(planned, ['Which book-recap apps are available, and how do they compare?'])
+
+    async def test_length_exhaustion_retries_once_with_low_effort(self):
+        requests = []
+
+        class Client:
+            def __init__(self, **_):
+                self.chat = SimpleNamespace(completions=SimpleNamespace(create=self.create))
+
+            async def create(self, **request):
+                requests.append(request)
+                if len(requests) == 1:
+                    return SimpleNamespace(
+                        choices=[SimpleNamespace(finish_reason='length', message=SimpleNamespace(content=''))],
+                        usage=None,
+                    )
+                return SimpleNamespace(
+                    choices=[SimpleNamespace(finish_reason='stop', message=SimpleNamespace(content='Which book-recap apps compare best?'))],
+                    usage=None,
+                )
+
+        def plan(_researcher, query, **_):
+            raise Planned(query)
+
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            (folder / 'contract.md').write_text('Contract')
+            (folder / 'input.json').write_text(json.dumps({
+                'query': 'I think we need to do deeper research into what is available.',
+                'conversation': 'User: Which apps summarise non-fiction books?',
+                'models': {role: {'model': role, 'baseUrl': 'http://proxy/v1'} for role in ['planner', 'researcher', 'verifier', 'writer']},
+            }))
+            import gpt_researcher
+            with patch.dict(os.environ, {'COMMUNICATION_CONTRACT_PATH': str(folder / 'contract.md')}), \
+                    patch.object(engine, 'AsyncOpenAI', Client), \
+                    patch.object(gpt_researcher.GPTResearcher, '__init__', plan), \
+                    self.assertRaises(Planned) as ctx:
+                await engine.run(folder / 'input.json')
+        self.assertEqual(len(requests), 2)
+        self.assertEqual(requests[0]['reasoning_effort'], 'medium')
+        self.assertEqual(requests[1]['reasoning_effort'], 'low')
+        self.assertEqual(ctx.exception.args[0], 'Which book-recap apps compare best?')
 
 
 if __name__ == '__main__':

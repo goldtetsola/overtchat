@@ -76,17 +76,27 @@ async def run(input_path):
             if not any(contract in str(message.get('content', '')) for message in messages):
                 raise RuntimeError('Writer request is missing the full communication contract.')
             (folder / f"writer-{counts['model_calls']}-request.json").write_text(json.dumps({'model': models[role]['model'], 'messages': messages}))
-        event('model_request', role=role, model=models[role]['model'], effort='medium' if role == 'writer' else 'high',
-              full_contract=role == 'writer')
-        response = await clients[role].chat.completions.create(
-            model=models[role]['model'], messages=messages,
-            reasoning_effort='medium' if role == 'writer' else 'high',
-            max_tokens=18000 if role == 'writer' else 10000, stream=False)
-        choice = response.choices[0]
-        if choice.finish_reason != 'stop' or not choice.message.content:
-            raise RuntimeError(f'{role} did not return a complete response.')
-        event('model_complete', role=role, model=models[role]['model'], usage=response.usage.model_dump() if response.usage else None)
-        return choice.message.content
+        effort = 'high' if role == 'researcher' else 'medium'
+        max_tokens = 32768
+        for attempt in range(2):
+            current_effort = effort if attempt == 0 else 'low'
+            event('model_request', role=role, model=models[role]['model'], effort=current_effort,
+                  full_contract=role == 'writer', retry=attempt > 0)
+            response = await clients[role].chat.completions.create(
+                model=models[role]['model'], messages=messages,
+                reasoning_effort=current_effort,
+                max_tokens=max_tokens, stream=False)
+            choice = response.choices[0]
+            if choice.finish_reason == 'stop' and choice.message.content:
+                event('model_complete', role=role, model=models[role]['model'], usage=response.usage.model_dump() if response.usage else None)
+                return choice.message.content
+            if attempt == 0 and choice.finish_reason == 'length':
+                event('model_retry', role=role, model=models[role]['model'], reason='length',
+                      usage=response.usage.model_dump() if response.usage else None)
+                continue
+            raise RuntimeError(
+                f'{role} did not return a complete response (finish_reason={choice.finish_reason!r}, content_len={len(choice.message.content or "")}).'
+            )
 
     async def mcp_call(server, name, arguments):
         from mcp import ClientSession
