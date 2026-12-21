@@ -28,6 +28,8 @@ const mocks = vi.hoisted(() => {
     modelConfigForUser: vi.fn((row: unknown) => row),
     getSandboxStatus: vi.fn(),
     getModelConfig: vi.fn(),
+    getTaskModelConfig: vi.fn(),
+    tryRecordGenerationUsage: vi.fn(),
     configuredResearchModel: vi.fn(),
     controlResearchRequest: vi.fn(),
     getServerCapability: vi.fn(),
@@ -199,6 +201,9 @@ vi.mock("@/lib/db/chatTurns", () => ({
   getChatGeneration: mocks.getChatGeneration,
   getChatGenerationByRequestId: mocks.getChatGenerationByRequestId,
 }));
+vi.mock("@/lib/db/generationUsage", () => ({
+  tryRecordGenerationUsage: mocks.tryRecordGenerationUsage,
+}));
 vi.mock("@/lib/db/uploads", () => ({ inlineUploads: mocks.inlineUploads }));
 vi.mock("@/lib/sandbox/client", () => ({
   getSandboxStatus: mocks.getSandboxStatus,
@@ -206,6 +211,7 @@ vi.mock("@/lib/sandbox/client", () => ({
 }));
 vi.mock("@/lib/db/modelConfigs", () => ({
   getModelConfig: mocks.getModelConfig,
+  getTaskModelConfig: mocks.getTaskModelConfig,
   modelConfigForUser: mocks.modelConfigForUser,
 }));
 vi.mock("@/lib/db/serverCapabilities", () => ({
@@ -347,6 +353,8 @@ describe("chat route setup boundary", () => {
     mocks.parseChatRequest.mockResolvedValue({ ...parsedRequest });
     mocks.chatRequestFingerprint.mockReturnValue("request-fingerprint");
     mocks.getModelConfig.mockResolvedValue({ ...modelConfig });
+    mocks.getTaskModelConfig.mockReturnValue(null);
+    mocks.tryRecordGenerationUsage.mockReturnValue(true);
     mocks.configuredResearchModel.mockResolvedValue({model: {modelId: "devin/gpt-6-2-sol"}, binding: {mode: "new"}, state: {cancelled: false}});
     mocks.controlResearchRequest.mockResolvedValue(null);
     mocks.getServerCapability.mockReturnValue({ provider: "bundled" });
@@ -779,6 +787,34 @@ describe("chat route setup boundary", () => {
     expect(mocks.configuredResearchModel).not.toHaveBeenCalled();
   });
 
+  it("generates a chat title when a new thread starts with /research", async () => {
+    mocks.parseChatRequest.mockResolvedValue({
+      ...parsedRequest,
+      messages: [{ ...messages[0], parts: [{ type: "text", text: "/research Lightweight gym joggers" }] }],
+    });
+    expect((await POST(request())).status).toBe(200);
+    expect(mocks.ensureChatTitle).toHaveBeenCalledWith({
+      chatId: "chat",
+      userId: "user",
+      fallbackModelConfig: modelConfig,
+    });
+  });
+
+  it("skips title generation during research stream recovery", async () => {
+    mocks.getChat.mockResolvedValue({ ...existingChat("recovery-stream"), title: null });
+    mocks.getMessages.mockResolvedValue([
+      { ...messages[0], parts: [{ type: "text", text: "/research Lightweight gym joggers" }] },
+    ]);
+    const response = await runChat(
+      request(),
+      { id: "user", role: "user" },
+      { ...parsedRequest, reasoningLevel: "default" as const },
+      { researchRecovery: { streamId: "recovery-stream", jobId: "worker-job" } },
+    );
+    expect(response.status).toBe(200);
+    expect(mocks.ensureChatTitle).not.toHaveBeenCalled();
+  });
+
   it("allows explicit resume to reclaim a research generation after the app loses its registry", async () => {
     mocks.getChat.mockResolvedValue(existingChat("old-stream"));
     mocks.getChatGeneration.mockResolvedValue({status: "running", clientRequestId: "old-request"});
@@ -787,6 +823,23 @@ describe("chat route setup boundary", () => {
     expect((await POST(request())).status).toBe(200);
     expect(mocks.controlResearchRequest).toHaveBeenCalledWith({userId: "user", chatId: "chat", requestId: "old-request"});
     expect(mocks.commitChatTurn).toHaveBeenCalledWith(expect.objectContaining({staleStreamId: "old-stream"}));
+  });
+
+  it("omits a disabled chat model as title fallback when resuming research on an untitled chat", async () => {
+    mocks.getModelConfig.mockResolvedValue({ ...modelConfig, enabled: false });
+    mocks.getChat.mockResolvedValue({ ...existingChat("old-stream"), title: null });
+    mocks.getChatGeneration.mockResolvedValue({ status: "running", clientRequestId: "old-request" });
+    mocks.controlResearchRequest.mockResolvedValue({ id: "worker-job", status: "running" });
+    mocks.parseChatRequest.mockResolvedValue({
+      ...parsedRequest,
+      messages: [{ ...messages[0], parts: [{ type: "text", text: "/research resume" }] }],
+    });
+    expect((await POST(request())).status).toBe(200);
+    expect(mocks.ensureChatTitle).toHaveBeenCalledWith({
+      chatId: "chat",
+      userId: "user",
+      fallbackModelConfig: null,
+    });
   });
 
   it("regenerates from an explicit saved assistant target", async () => {
@@ -1220,6 +1273,7 @@ describe("chat route setup boundary", () => {
         "fetch_url",
         "create_document",
         "update_document",
+        "read_document",
       ]);
       expect(Object.keys(mocks.agentSettings[0].tools as object)).toEqual(
         expect.arrayContaining(["create_document", "update_document"]),

@@ -50,8 +50,10 @@ Advanced MCP and agent workspace setup can open the matching web settings page.
   run returned replaces an image, or a line that is only its link, through
   `renderers`. Tables and code blocks pan sideways in native scrollers, so
   keep `MarkdownBody` out of any `Pressable`: on Android a `Pressable` that
-  takes the touch keeps every later move from them. A reply's long press is a
-  gesture-handler gesture for that reason (`ReplyText` in `MessageBubble`).
+  takes the touch keeps every later move from them. `selectable` turns on
+  native text selection and the copy menu a held table or code block opens;
+  both need the long press, so a reply's actions are buttons under it and
+  nothing around a selectable body listens for one.
 - `MessageList` stays at its end through `src/lib/chat/endFollower.ts`, which
   holds whether the list follows and moves it each time the content is laid
   out at a new height. Leave FlashList's `autoscrollToBottomThreshold` off: it
@@ -119,6 +121,22 @@ list is skipped; fix the code instead of adding to the list. A streamed update
 replaces every part of the message being written with a new object, so rows
 drawn from parts compare them by content (`src/lib/equal.ts`), and handlers
 passed to memoized children go through `useStableEvent`.
+
+`orientation` stays `portrait` in `app.json`. That keeps iPhones and Android
+phones in portrait from the launch screen on, while iPads rotate regardless.
+`plugins/withAndroidTabletRotation.js` lifts the lock on Android screens 600dp
+and wider as the activity starts. Judge a tablet by the screen's shortest
+side, never by the app's window: a window loses the taskbar's height in
+landscape. From 840 points of width the drawer is a sidebar beside the content
+that `SidebarButton` hides and brings back, and conversations keep to the
+reading column in `src/lib/layout.ts`.
+
+On iPadOS 26 and later an app in a resizable window has the system's window
+controls over its top-left corner, and the safe area does not include them. A
+native header moves its buttons aside by itself. Anything drawn in JavaScript
+at that corner (the drawer header's button, the drawer's first row) takes its
+offset from `useWindowControlsInset` in `src/lib/windowControls.ts`, which
+reads the local module in `modules/window-controls`.
 
 Navigation headers and safe-area behavior are owned by Expo Router. Android
 drawer behavior currently relies on `predictiveBackGestureEnabled: false` in

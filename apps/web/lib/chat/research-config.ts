@@ -20,6 +20,64 @@ export async function controlResearchRequest(input: { userId: string; chatId: st
   return response.json() as Promise<ResearchJob>;
 }
 
+type ResearchRole = keyof typeof RESEARCH_ROUTES;
+
+const RESEARCH_ROLE_CANDIDATES: Record<ResearchRole, readonly string[]> = {
+  planner: [RESEARCH_ROUTES.planner],
+  researcher: ["gemini-helium", RESEARCH_ROUTES.researcher],
+  verifier: [RESEARCH_ROUTES.verifier],
+  writer: [RESEARCH_ROUTES.writer],
+};
+
+function researchBaseUrl(config: {
+  providerId?: string;
+  apiFormat: string;
+  baseUrl: string;
+  apiKey?: string | null;
+}): string | null {
+  const baseUrl = config.baseUrl?.trim();
+  if (!baseUrl) return null;
+  if (config.apiFormat === "openai-chat") return baseUrl;
+  if (config.providerId === "google" && config.apiFormat === "auto") {
+    if (!config.apiKey?.trim()) return null;
+    try {
+      const parsed = new URL(baseUrl);
+      if ((parsed.protocol !== "http:" && parsed.protocol !== "https:") || parsed.search || parsed.hash) {
+        return null;
+      }
+      const pathname = parsed.pathname.replace(/\/+$/, "");
+      parsed.pathname = pathname.toLowerCase().endsWith("/openai") ? pathname : `${pathname}/openai`;
+      return parsed.toString();
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function selectRoleConfig<
+  T extends { id: string; model: string; enabled: boolean; modelType?: string },
+>(configs: readonly T[], role: ResearchRole, configuredId: string | undefined): T {
+  if (configuredId) {
+    const matches = configs.filter((row) => row.id === configuredId);
+    if (matches.length !== 1) {
+      console.warn(`[deep-research] DEEP_RESEARCH_${role.toUpperCase()}_CONFIG_ID did not match a configured model.`);
+      throw new ChatRequestError(`Configure one enabled Deep Research ${role} model.`, 503);
+    }
+    return matches[0];
+  }
+  for (const candidate of RESEARCH_ROLE_CANDIDATES[role]) {
+    const matches = configs.filter(
+      (row) => row.enabled && row.modelType !== "image" && row.model === candidate,
+    );
+    if (matches.length === 1) return matches[0];
+    if (matches.length > 1) {
+      throw new ChatRequestError(`Configure one enabled Deep Research ${role} model (${candidate}).`, 503);
+    }
+  }
+  throw new ChatRequestError(`Configure one enabled Deep Research ${role} model (${RESEARCH_ROLE_CANDIDATES[role].join(" or ")}).`, 503);
+}
+
 export async function configuredResearchModel(input: {
   userId: string; role?: string; chatId: string; requestId: string; query: string; conversation?: string; resumeJobId?: string;
 }) {
@@ -39,17 +97,20 @@ export async function configuredResearchModel(input: {
     return {model: researchModel({...input, resumeJobId: job.id, url, token, onCancelled}), binding: {mode: "resume" as const, jobId: job.id}, state};
   }
   const configs = await listModelConfigs();
-  const models = {} as Record<keyof typeof RESEARCH_ROUTES, ResearchConnection>;
-  for (const [role, route] of Object.entries(RESEARCH_ROUTES)) {
-    const configuredId = process.env[`DEEP_RESEARCH_${role.toUpperCase()}_CONFIG_ID`];
-    const matches = configs.filter((row) => configuredId ? row.id === configuredId : row.model === route);
-    if (matches.length !== 1) throw new ChatRequestError(`Configure one enabled Deep Research ${role} model (${route}).`, 503);
-    const config = modelConfigForUser(matches[0], input.userId);
-    if (config.model !== route || !config.enabled || config.modelType === "image" || config.apiFormat !== "openai-chat" || !config.baseUrl) {
-      throw new ChatRequestError(`Deep Research ${role} needs an enabled Chat Completions connection.`, 503);
+  const models = {} as Record<ResearchRole, ResearchConnection>;
+  for (const role of Object.keys(RESEARCH_ROUTES) as ResearchRole[]) {
+    const configuredId = process.env[`DEEP_RESEARCH_${role.toUpperCase()}_CONFIG_ID`]?.trim() || undefined;
+    const selected = selectRoleConfig(configs, role, configuredId);
+    const config = modelConfigForUser(selected, input.userId);
+    const baseUrl = researchBaseUrl(config);
+    if (!config.enabled || config.modelType === "image" || !baseUrl) {
+      throw new ChatRequestError(`Deep Research ${role} needs an enabled Chat Completions or Google Gemini connection.`, 503);
     }
-    models[role as keyof typeof RESEARCH_ROUTES] = {
-      model: config.model, baseUrl: config.baseUrl, apiKey: config.apiKey, headers: connectionHeaders({...config, chatId: input.chatId}) ?? {},
+    models[role] = {
+      model: config.model,
+      baseUrl,
+      apiKey: config.providerId === "google" ? config.apiKey?.trim() || null : config.apiKey,
+      headers: connectionHeaders({...config, chatId: input.chatId}) ?? {},
     };
   }
   const fallbacks: Record<string, {url: string; headers: Record<string, string>}> = {};
