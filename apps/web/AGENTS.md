@@ -169,7 +169,8 @@ immutable uploads, never document text, and are rehydrated during replay. See
 Model-created documents are the saved results of their tool calls in
 `lib/documents/tools.ts`: each result is a complete version. Keep them in
 message parts rather than a separate table so history operations stay
-consistent. See [documents](../../docs/development.md#model-created-documents-validation).
+consistent. A `read_document` result stores the version and character range it
+read, never the text, and is rehydrated from that version during replay. See [documents](../../docs/development.md#model-created-documents-validation).
 
 `lib/sandbox` calls the optional code sandbox over HTTP; the app never runs
 model code itself. Files a run returns become the user's uploads, and run
@@ -199,6 +200,11 @@ helpers for connector snapshots and ordered events. It is not an independent
 runtime or persistence layer.
 Preserve cursor, epoch, and sequence reconciliation when changing the
 agent-session APIs or SSE client.
+
+A client that opens or subscribes with `state=1` receives a change that left
+the transcript rows alone as an `overtchat_session_state` event with the
+changed fields. A client that does not is sent a snapshot in its place; keep
+that path working, since the mobile app has no API-level gate.
 
 A command can have an unknown outcome when the connector disconnects. Do not
 automatically replay it unless the connector command journal makes that

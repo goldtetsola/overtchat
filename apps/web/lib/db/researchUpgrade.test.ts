@@ -35,7 +35,7 @@ describe("Deep Research server upgrade", () => {
       expect(columns(sqlite, "agent_sessions")).toContain("pin_order");
       expect(columns(sqlite, "host_connector_pairings")).toEqual(expect.arrayContaining(["connector_id", "linked"]));
       expect(columns(sqlite, "host_connectors")).toContain("via_connector_id");
-      expect(columns(sqlite, "chats")).toContain("mcp_server_ids");
+      expect(columns(sqlite, "chats")).toEqual(expect.arrayContaining(["mcp_server_ids", "last_reply_at", "last_seen_at"]));
       expect(columns(sqlite, "mcp_servers")).toContain("disabled_tools");
       expect(sqlite.pragma("integrity_check")).toEqual([{ integrity_check: "ok" }]);
     } finally {
@@ -79,6 +79,24 @@ describe("Deep Research server upgrade", () => {
       fs.rmSync(folder, { recursive: true });
     }
   });
+  it("applies 0.40's unread chat migration to a server already on the research 0.39 history", () => {
+    const { folder, last } = historyThrough(41);
+    const sqlite = new Database(":memory:");
+    try {
+      expect(last).toMatchObject({ tag: "0041_mcp_disabled_tools", when: 1796668662776 });
+      registerSqliteFunctions(sqlite);
+      const db = drizzle(sqlite);
+      migrate(db, { migrationsFolder: folder });
+      expect(columns(sqlite, "chats")).not.toContain("last_reply_at");
+      expect(columns(sqlite, "chats")).not.toContain("last_seen_at");
+      migrate(db, { migrationsFolder });
+      expect(columns(sqlite, "chats")).toEqual(expect.arrayContaining(["last_reply_at", "last_seen_at"]));
+      expect(sqlite.pragma("foreign_key_check")).toEqual([]);
+    } finally {
+      sqlite.close();
+      fs.rmSync(folder, { recursive: true });
+    }
+  });
 
   it("upgrades the published research history once and preserves saved bindings and messages", () => {
     const { folder: previous, last } = historyThrough(36);
@@ -109,7 +127,7 @@ describe("Deep Research server upgrade", () => {
       migrate(db, { migrationsFolder });
 
       expect(columns(sqlite, "agent_sessions")).toContain("pin_order");
-      expect(columns(sqlite, "chats")).toContain("mcp_server_ids");
+      expect(columns(sqlite, "chats")).toEqual(expect.arrayContaining(["mcp_server_ids", "last_reply_at", "last_seen_at"]));
       expect(columns(sqlite, "mcp_servers")).toContain("disabled_tools");
       expect(sqlite.prepare("SELECT research FROM chat_generations WHERE id = 'generation'").get())
         .toEqual({ research: '{"jobId":"saved-job"}' });
@@ -117,7 +135,7 @@ describe("Deep Research server upgrade", () => {
         .toEqual({ parts: '[{"type":"text","text":"Saved report"}]' });
       const upgraded = sqlite.prepare("SELECT hash, created_at FROM __drizzle_migrations ORDER BY created_at").all();
       expect(upgraded.slice(0, history.length)).toEqual(history);
-      expect(upgraded).toHaveLength(history.length + 5);
+      expect(upgraded).toHaveLength(history.length + 6);
       expect(sqlite.pragma("integrity_check")).toEqual([{ integrity_check: "ok" }]);
       expect(sqlite.pragma("foreign_key_check")).toEqual([]);
     } finally {

@@ -64,7 +64,7 @@ import { ChatHeaderMenu } from "@/components/chat/ChatHeaderMenu";
 import { ShareChatModal } from "@/components/chat/ShareChatModal";
 import { useChatActions } from "@/components/chat/useChatActions";
 import type { ChatRowAction } from "@/components/drawer/ChatRowMenu";
-import { useChats, useForkChat } from "@/lib/queries/chats";
+import { useChats, useForkChat, useReadChatReplies } from "@/lib/queries/chats";
 import { MessageList } from "@/components/chat/MessageList";
 import { DocumentViewer } from "@/components/chat/DocumentViewer";
 import { DocumentViewerProvider } from "@/components/chat/DocumentViewerContext";
@@ -91,6 +91,7 @@ import { useChatMessages } from "@/lib/queries/chatMessages";
 import { fetchAgentConnections } from "@/lib/queries/agents";
 import { hasSeveralAgentFolders, recentAgentSetups } from "@/lib/agents/setups";
 import { writeAgentDraft } from "@/lib/agents/drafts";
+import { composerColumn } from "@/lib/layout";
 import { useModelConfigs } from "@/lib/queries/modelConfigs";
 import { useOptionalProject } from "@/lib/queries/projects";
 import type { ChatListItem } from "@/lib/queries/chats";
@@ -124,7 +125,9 @@ export default function ChatScreen() {
   const { activeChatId, isNewChat, activeProjectId } = useChatSession();
   const focused = useIsFocused();
   const appState = useSyncExternalStore(subscribeToAppState, () => AppState.currentState);
-  useReadScheduledResults(activeChatId, focused && appState === "active" && !isNewChat);
+  const watching = focused && appState === "active" && !isNewChat;
+  useReadScheduledResults(activeChatId, watching);
+  useReadChatReplies(activeChatId, watching);
   return (
     <ChatGate
       key={activeChatId}
@@ -1247,6 +1250,42 @@ function ChatSurface({
               Keyboard.dismiss();
               addSheetRef.current?.present();
             }}
+            commandActions={{
+              searchUnavailableReason: searchAvailable
+                ? undefined
+                : searchUnavailableReason,
+              onToggleSearch: () => setSearchRequested((on) => !on),
+              openuiUnavailableReason: openuiAvailable
+                ? undefined
+                : openuiUnavailableReason,
+              onToggleOpenUI: () => setOpenuiRequested((on) => !on),
+              mcp:
+                mcpServers.length > 0
+                  ? {
+                      unavailableReason: openuiAvailable
+                        ? undefined
+                        : t("chat.composer.unavailable.mcpModel"),
+                      onOpen: () => {
+                        Keyboard.dismiss();
+                        mcpSheetRef.current?.present();
+                      },
+                    }
+                  : undefined,
+              compactUnavailableReason: streaming
+                ? t("chat.composer.unavailable.waitForResponse")
+                : messages.length === 0
+                  ? t("chat.composer.unavailable.startConversationFirst")
+                  : undefined,
+              onNewChat,
+              onSearchChats: () => {
+                Keyboard.dismiss();
+                router.push("/search");
+              },
+              onOpenSettings: () => {
+                Keyboard.dismiss();
+                router.push("/settings");
+              },
+            }}
             onRemoveAttachment={removeAttachment}
             onDismissUploadError={dismissUploadError}
             onPasteImages={(uris) => {
@@ -1379,6 +1418,7 @@ const styles = StyleSheet.create({
   emptyTitle: { fontSize: 24, textAlign: "center" },
   emptySub: { fontSize: 14, textAlign: "center" },
   composerWrap: {
+    ...composerColumn,
     paddingHorizontal: 12,
     paddingTop: 8,
     gap: 8,
