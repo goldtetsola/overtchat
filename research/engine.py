@@ -10,11 +10,25 @@ import sys
 import time
 
 import httpx
-from openai import AsyncOpenAI
+from openai import APIConnectionError, APIStatusError, APITimeoutError, AsyncOpenAI
 from urllib.parse import urldefrag, urlsplit
 from evidence import merge_discovery, public_links, usable_text
 
 INPUT = Path(sys.argv[1]) if __name__ == '__main__' else None
+MODEL_RETRY_DELAY_SECONDS = 2
+
+
+def is_retryable_model_error(error):
+    if isinstance(error, (APIConnectionError, APITimeoutError, httpx.TransportError)):
+        return True
+    if isinstance(error, APIStatusError):
+        if error.status_code in (408, 409, 429) or error.status_code >= 500:
+            return True
+        if error.status_code == 422:
+            body_code = error.body.get('error', {}).get('code') if isinstance(error.body, dict) and isinstance(error.body.get('error'), dict) else None
+            detail = str(error)
+            return body_code == 'GENERATION_FAILED' or 'GENERATION_FAILED' in detail or 'Generation ended without output' in detail
+    return False
 
 
 async def run(input_path):
@@ -76,21 +90,34 @@ async def run(input_path):
             if not any(contract in str(message.get('content', '')) for message in messages):
                 raise RuntimeError('Writer request is missing the full communication contract.')
             (folder / f"writer-{counts['model_calls']}-request.json").write_text(json.dumps({'model': models[role]['model'], 'messages': messages}))
-        effort = 'high' if role == 'researcher' else 'medium'
+        current_effort = 'high' if role == 'researcher' else 'medium'
         max_tokens = 32768
-        for attempt in range(2):
-            current_effort = effort if attempt == 0 else 'low'
+        retried_length = False
+        transient_retries = 0
+        while True:
             event('model_request', role=role, model=models[role]['model'], effort=current_effort,
-                  full_contract=role == 'writer', retry=attempt > 0)
-            response = await clients[role].chat.completions.create(
-                model=models[role]['model'], messages=messages,
-                reasoning_effort=current_effort,
-                max_tokens=max_tokens, stream=False)
+                  full_contract=role == 'writer', retry=retried_length or transient_retries > 0)
+            try:
+                response = await clients[role].chat.completions.create(
+                    model=models[role]['model'], messages=messages,
+                    reasoning_effort=current_effort,
+                    max_tokens=max_tokens, stream=False)
+            except Exception as error:
+                if transient_retries < 2 and is_retryable_model_error(error):
+                    transient_retries += 1
+                    event('model_retry', role=role, model=models[role]['model'],
+                          reason=type(error).__name__, status=getattr(error, 'status_code', None),
+                          attempt=transient_retries)
+                    await asyncio.sleep(MODEL_RETRY_DELAY_SECONDS * transient_retries)
+                    continue
+                raise
             choice = response.choices[0]
             if choice.finish_reason == 'stop' and choice.message.content:
                 event('model_complete', role=role, model=models[role]['model'], usage=response.usage.model_dump() if response.usage else None)
                 return choice.message.content
-            if attempt == 0 and choice.finish_reason == 'length':
+            if not retried_length and choice.finish_reason == 'length':
+                retried_length = True
+                current_effort = 'low'
                 event('model_retry', role=role, model=models[role]['model'], reason='length',
                       usage=response.usage.model_dump() if response.usage else None)
                 continue
@@ -352,6 +379,7 @@ async def run(input_path):
     progress('Applying verified corrections')
     revision_prompt = (writer_prompt + '\n\nReturn the complete corrected report. Use the audit to correct unsupported claims, preserve uncertainty and useful detail. Do not mention this audit or the writing process.\n\nDraft:\n' + draft + '\n\nAudit:\n' + audit + '\n\nCurrent original-source evidence:\n' + evidence)
     final = await writer.write_report(custom_prompt=revision_prompt)
+    (folder / 'draft-revised-0.md').write_text(final)
     # A revision can introduce new claims or links. Check the actual output
     # before making it a saved chat report, with one bounded repair attempt.
     for attempt in range(2):
@@ -370,6 +398,7 @@ async def run(input_path):
             raise RuntimeError('The final report still contains unsupported claims or unreadable citations. Review the private audit before retrying.')
         progress('Correcting remaining source issues')
         final = await writer.write_report(custom_prompt=writer_prompt + '\n\nReturn the complete report with every remaining source issue corrected. Remove claims and citations you cannot support. Retain useful depth and uncertainty.\n\nCurrent report:\n' + final + '\n\nAudit:\n' + checked + '\n\nUnreadable citations to remove:\n' + json.dumps(unreadable) + '\n\nCurrent original evidence:\n' + evidence)
+        (folder / f'draft-revised-{attempt + 1}.md').write_text(final)
     (folder / 'report.md').write_text(final)
     usable_sources = [source for source in sources.values() if source.get('raw_content')]
     (folder / 'summary.json').write_text(json.dumps({'engine': 'gpt-researcher', 'report_type': 'deep', 'counts': counts,
