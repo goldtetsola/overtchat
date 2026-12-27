@@ -34,8 +34,10 @@ import {
 import {
   CONTEXT_STATUS_DATA_TYPE,
   isManualCompactionMessage,
+  readMessageRouting,
   canContinueMessage,
   joinContinuationTextParts,
+  type ContextCompactionStats,
   type ContextStatus,
 } from "@overtchat/shared";
 import {
@@ -138,6 +140,7 @@ import {
   getTaskModelConfig,
   modelConfigForUser,
 } from "@/lib/db/modelConfigs";
+import { routeTurn } from "@/lib/chat/routing/route";
 import { researchCommand, researchConversation } from "@/lib/chat/research-model";
 import { configuredResearchModel, controlResearchRequest } from "@/lib/chat/research-config";
 import { getProject } from "@/lib/db/projects";
@@ -229,7 +232,7 @@ export async function runChat(
     chatId,
     projectId,
     action,
-    reasoningLevel = "default",
+    reasoningLevel: requestedReasoningLevel = "default",
     temporary,
     clientRequestId,
   } = parsedRequest;
@@ -255,10 +258,11 @@ export async function runChat(
   }
 
   const storedModelConfig = await getModelConfig(modelConfigId);
-  // A per-user model runs on this user's own key and endpoint where set.
-  const modelConfig =
-    storedModelConfig && modelConfigForUser(storedModelConfig, userId);
-  if (!modelConfig || modelConfig.modelType === "image" || (!modelConfig.enabled && !resumingResearch && !options.researchRecovery)) {
+  if (
+    !storedModelConfig ||
+    storedModelConfig.modelType === "image" ||
+    (!storedModelConfig.enabled && !resumingResearch && !options.researchRecovery)
+  ) {
     return new Response("Model config not found", { status: 404 });
   }
 
@@ -353,7 +357,43 @@ export async function runChat(
   if (researchQuery !== null && temporary) {
     throw new ChatRequestError("Deep Research needs a saved chat so its result can be recovered.");
   }
-  const toolCallingEnabled = researchQuery === null && modelConfig.toolCallingEnabled !== false;
+
+  // A router has no connection of its own: it sends the turn to one of its
+  // models, chosen on the conversation that model will answer. The chat stays
+  // on the router, so its next turn is routed again. Compaction is no question
+  // to route, and a continued reply stays with the model that began it.
+  const routed = storedModelConfig.router
+    ? await routeTurn({
+        router: storedModelConfig,
+        userId,
+        chatId,
+        messages,
+        needsTools: Boolean(
+          forceSearch ||
+            imageGeneration ||
+            gmailEnabled ||
+            calendarEnabled ||
+            forceOpenUI,
+        ),
+        keep: continuing ? readMessageRouting(messages.at(-1) ?? {}) : null,
+        defaultOnly: manualCompaction || researchQuery !== null,
+        signal: options.signal,
+      })
+    : null;
+  if (storedModelConfig.router && !routed) {
+    throw new ChatRequestError(
+      "This router has no model to answer with. Ask an administrator to check its default model.",
+    );
+  }
+  // A per-user model runs on this user's own key and endpoint where set.
+  const modelConfig =
+    routed?.modelConfig ?? modelConfigForUser(storedModelConfig, userId);
+  // A thinking level belongs to the model it was picked for, not to whichever
+  // one a router chooses.
+  const reasoningLevel = routed ? "default" : requestedReasoningLevel;
+
+  const toolCallingEnabled =
+    researchQuery === null && modelConfig.toolCallingEnabled !== false;
   // Clients advertise a renderer for interactive UI; voice answers stay spoken.
   const interactiveUiOffered =
     parsedRequest.openuiSupported === true &&
@@ -377,7 +417,8 @@ export async function runChat(
           !options.unattended
             ? {
                 timeZone,
-                modelConfigId: modelConfig.id,
+                // A task scheduled from a chat on a router runs on the router.
+                modelConfigId: storedModelConfig.id,
                 ...(project ? { project: project.name } : {}),
               }
             : null,
@@ -772,6 +813,15 @@ export async function runChat(
 
       if (commitResult === "committed") {
         streamClaimed = true;
+        if (routed?.usage) {
+          tryRecordGenerationUsage({
+            id: crypto.randomUUID(),
+            userId,
+            chatId,
+            context: "routing",
+            ...routed.usage,
+          });
+        }
       } else if (commitResult === "duplicate") {
         cancelRegistry.unregister(streamId);
         await mcpBinding?.release();
@@ -826,6 +876,7 @@ export async function runChat(
   let hasUnpricedStep = false;
   let completedGenerationUsage: CompletedGenerationUsage | undefined;
   let streamError: unknown = null;
+  let reportedCompaction: ContextCompactionStats | undefined;
   let emitContextStatus: ((status: ContextStatus) => void) | undefined;
   const pendingContextStatuses: ContextStatus[] = [];
 
@@ -1180,8 +1231,30 @@ export async function runChat(
       messageMetadata: ({ part }) => {
         if (part.type === "start" && manualCompaction)
           return { contextStatus: "manual-compacting" };
+        // A routed reply names its model from its first event on. A reply a
+        // router began and another model continues no longer names one.
+        const routing = routed
+          ? { routing: routed.routing }
+          : continueMessage && readMessageRouting(continueMessage)
+            ? { routing: null }
+            : undefined;
         if (part.type === "start" && imageGeneration)
-          return { imageGeneration };
+          return { imageGeneration, ...routing };
+        if (part.type === "start") return routing;
+        // A step that follows a compaction says so at once, so the transcript
+        // marks it while the reply is still streaming.
+        if (part.type === "start-step") {
+          if (
+            !contextManager?.status ||
+            contextManager.compaction === reportedCompaction
+          )
+            return undefined;
+          reportedCompaction = contextManager.compaction;
+          return {
+            contextStatus: contextManager.status,
+            contextCompaction: contextManager.compaction,
+          };
+        }
         if (part.type !== "finish") return undefined;
 
         const finishedAt = Date.now();
@@ -1279,10 +1352,13 @@ export async function runChat(
         }
 
         return {
-          ...(!manualCompaction ? { stats } : {}),
+          ...(!manualCompaction ? { stats, ...routing } : {}),
           ...(contextCheckpoint ? { contextCheckpoint } : {}),
           ...(contextManager?.status
             ? { contextStatus: contextManager.status }
+            : {}),
+          ...(contextManager?.compaction
+            ? { contextCompaction: contextManager.compaction }
             : {}),
           ...(!manualCompaction &&
           contextManager &&

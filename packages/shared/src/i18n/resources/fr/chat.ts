@@ -201,6 +201,7 @@ export const chat: Translation["chat"] = {
     forkFromResponse: "Dupliquer à partir de cette réponse",
     forkFailed: "Impossible de dupliquer le chat",
     handOffToAgent: "Transférer à un agent",
+    routedTo: "Réponse de {{model}}",
     handOffFailed: "Impossible de transférer à un agent",
     handOffMessageMissing: "Cette réponse n’est plus disponible. Réessayez.",
     handOffNoAgents: "Aucun espace de travail d’agent disponible",
@@ -215,12 +216,6 @@ export const chat: Translation["chat"] = {
     removeNamedAttachment: "Retirer {{filename}}",
     removeAttachment: "Retirer la pièce jointe",
     sourcesCount: "{{count}} sources",
-    contextStatus: {
-      compacting: "Compactage automatique…",
-      manualCompacting: "Compactage…",
-      manualCompacted: "Compacté",
-      compacted: "Compacté automatiquement",
-    },
   },
   inference: {
     processingPrompt: "Traitement du prompt",
@@ -865,6 +860,15 @@ export const chat: Translation["chat"] = {
     attachment: {
       preview: "Aperçu de {{name}}",
       closePreview: "Fermer l’aperçu",
+    },
+    incomingShare: {
+      nothingToAdd: "Rien de ce qui a été partagé ne peut être ajouté à un chat",
+      refused_one: "{{count}} fichier partagé ne peut pas être ajouté à un chat",
+      refused_many:
+        "{{count}} fichiers partagés ne peuvent pas être ajoutés à un chat",
+      refused_other:
+        "{{count}} fichiers partagés ne peuvent pas être ajoutés à un chat",
+      readFailed: "Impossible de lire le contenu partagé",
     },
     composer: {
       messagePlaceholder: "Message…",
