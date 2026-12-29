@@ -1,10 +1,10 @@
 {
   "schemaVersion": 3,
-  "generatedAt": "2026-12-18T17:42:28.674Z",
+  "generatedAt": "2026-12-25T18:42:27.315Z",
   "sourceUrl": "https://models.dev/api.json",
-  "sourceSha256": "44ca783e60f71d7a4c4c747d2b910975d76ad31eb8e4e0570c2db5f55a5a6939",
+  "sourceSha256": "501cb985c07a1f48bb668f4c21bff4b6dbb5989b33d07f964eb979034b94754d",
   "imageCostSourceUrl": "https://models.dev/experimental/v2.0/api.json",
-  "imageCostSourceSha256": "e4afa6701cf91c2708350a1f164f1bb8cc11a00f650f8d5ba418fb19c84ddee6",
-  "catalogSha256": "0af77d62c7e5de400f7aa66e8e441a7ef25297755b2f51ddbce8ed3355733236",
-  "modelCount": 320
+  "imageCostSourceSha256": "9f29c8611bbb030c5271b57d4371c4ccd251b878cb0b458d0a111b1717b11820",
+  "catalogSha256": "9870cb6967caa377294193205d60b94f144fa0f1d914e75a553a6a555e5d09dc",
+  "modelCount": 328
 }

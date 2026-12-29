@@ -8,7 +8,7 @@ import { router, usePathname } from "expo-router";
 import {
   useDrawerStatus,
   type DrawerContentComponentProps,
-} from "expo-router/build/react-navigation/drawer";
+} from "expo-router/drawer";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -56,12 +56,18 @@ import { toastError } from "@/lib/toast";
 import { useChatActions } from "@/components/chat/useChatActions";
 import { AgentsDrawer } from "./AgentsDrawer";
 import { ChatRowMenu } from "./ChatRowMenu";
-import { CreateProjectSheet } from "./CreateProjectSheet";
+import { CreateProjectSheet, type ProjectDetails } from "./CreateProjectSheet";
+import { ProjectIcon } from "@/components/projects/ProjectIcon";
 import { agentSessionStateColor } from "@/components/agents/AgentSessionStatus";
 import { DrawerModeToggle } from "./DrawerModeToggle";
 
 /** How old the chat list may be when the drawer opens before it is asked for again. */
 const DRAWER_OPEN_REFRESH_MS = 5_000;
+
+// The list keeps the rows on screen where they are by default, which leaves
+// rows that arrive above them (projects that load after the chats, a new
+// chat) out of view above the top. A sidebar shows them instead.
+const LIST_POSITION = { disabled: true } as const;
 
 type ListEntry =
   | { kind: "section"; key: string; label: string }
@@ -305,9 +311,9 @@ export function AppDrawer({
     router.navigate("/chat");
   }
 
-  function submitCreateProject(name: string) {
+  function submitCreateProject(details: ProjectDetails) {
     createProjectMutation.mutate(
-      { name },
+      details,
       {
         onSuccess: ({ id }) => {
           createProjectSheetRef.current?.dismiss();
@@ -451,6 +457,7 @@ export function AppDrawer({
               keyExtractor={(e) => e.key}
               getItemType={(e) => e.kind}
               extraData={unreadChats}
+              maintainVisibleContentPosition={LIST_POSITION}
               contentContainerStyle={styles.listContent}
               showsVerticalScrollIndicator={false}
               refreshing={pulling}
@@ -705,6 +712,7 @@ function ProjectRow({
           },
         ]}
       >
+        <ProjectIcon project={project} />
         <Text
           numberOfLines={1}
           style={[
