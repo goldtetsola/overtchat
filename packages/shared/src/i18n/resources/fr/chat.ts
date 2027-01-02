@@ -476,6 +476,7 @@ export const chat: Translation["chat"] = {
   },
   image: {
     createTitleWithModel: "Créer une image · {{model}}",
+    modelAria: "Modèle d’image",
     sizeLabel: "Taille",
     sizeConfigured: "Taille : {{size}}",
     backendDefault: "Valeur par défaut du backend",
@@ -952,6 +953,7 @@ export const chat: Translation["chat"] = {
       saveFailed: "Impossible d’enregistrer l’image",
       sizeOption: "Taille de l’image : {{size}}",
       qualityOption: "Qualité de l’image : {{quality}}",
+      modelOption: "Modèle d’image : {{model}}",
     },
     memory: {
       manageMemories: "Gérer les souvenirs",

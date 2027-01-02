@@ -442,6 +442,7 @@ export const chat = {
   },
   image: {
     createTitleWithModel: "Create image · {{model}}",
+    modelAria: "Image model",
     sizeLabel: "Size",
     sizeConfigured: "Size: {{size}}",
     backendDefault: "Backend default",
@@ -874,6 +875,7 @@ export const chat = {
       saveFailed: "Could not save image",
       sizeOption: "Image size: {{size}}",
       qualityOption: "Image quality: {{quality}}",
+      modelOption: "Image model: {{model}}",
     },
     memory: {
       manageMemories: "Manage memories",

@@ -1,6 +1,10 @@
 import { ErrorNotice } from "@/components/ErrorNotice";
 import { Ionicons } from "@expo/vector-icons";
-import type { ImageGenerationOptions, ModelBrandIconId } from "@overtchat/shared";
+import type {
+  ImageGenerationOptions,
+  ImageModelOption,
+  ModelBrandIconId,
+} from "@overtchat/shared";
 import type { FileUIPart } from "ai";
 import * as Haptics from "expo-haptics";
 import { TextInputWrapper } from "expo-paste-input";
@@ -101,6 +105,7 @@ function ComposerView({
   voiceActive = false,
   voiceUnavailableReason,
   textInputDisabled = false,
+  sendDisabled = false,
   endVoiceDisabled = false,
   onStartVoice,
   onEndVoice,
@@ -111,7 +116,7 @@ function ComposerView({
   searchAvailable,
   searchRequested,
   openuiRequested = false,
-  imageOptions, imageModel, imageSupportsQuality, imageConfiguredSize, onImageOptions,
+  imageOptions, imageModels, imageModel, onImageModel, onImageOptions,
   modelLabel,
   modelIconId,
   thinkingLevelLabel,
@@ -140,6 +145,8 @@ function ComposerView({
   voiceActive?: boolean;
   voiceUnavailableReason?: string;
   textInputDisabled?: boolean;
+  /** Typing stays possible, but nothing can be sent yet. */
+  sendDisabled?: boolean;
   endVoiceDisabled?: boolean;
   onStartVoice?: () => void;
   onEndVoice?: () => void;
@@ -151,9 +158,11 @@ function ComposerView({
   searchRequested: boolean;
   openuiRequested?: boolean;
   imageOptions?: ImageGenerationOptions;
-  imageModel?: string | null;
-  imageSupportsQuality?: boolean;
-  imageConfiguredSize?: string;
+  /** The image models this chat can create with, the default first. */
+  imageModels?: readonly ImageModelOption[];
+  /** The one it creates with now. */
+  imageModel?: ImageModelOption;
+  onImageModel?: (modelId: string) => void;
   onImageOptions?: (value: ImageGenerationOptions | undefined) => void;
   modelLabel?: string;
   modelIconId?: ModelBrandIconId;
@@ -273,7 +282,7 @@ function ComposerView({
 
   async function submit() {
     const text = input.trim();
-    if (uploading || !configured || submitting || textInputDisabled) return;
+    if (uploading || !configured || submitting || textInputDisabled || sendDisabled) return;
     // Sending a command typed in full runs it, as its row would. One that
     // cannot run now stays in the box, where the list says why.
     const command = exactChatSlashCommand(slashCommands, text);
@@ -292,6 +301,7 @@ function ComposerView({
     !uploading &&
     !submitting &&
     !textInputDisabled &&
+    !sendDisabled &&
     configured;
   const showVoiceButton =
     !voiceActive &&
@@ -306,7 +316,7 @@ function ComposerView({
 
   return (
     <View style={styles.wrapper}>
-      <MessageQueue {...chatQueue} />
+      <MessageQueue {...chatQueue} sendNowDisabled={sendDisabled} />
       {dictation.error && (
         <ErrorNotice
           message={dictationErrorMessage(dictation.error, isAdmin, t)}
@@ -320,7 +330,7 @@ function ComposerView({
           }
         />
       )}
-      {imageOptions && onImageOptions ? <ImageOptions value={imageOptions} model={imageModel} supportsQuality={imageSupportsQuality} configuredSize={imageConfiguredSize} onChange={onImageOptions} onClose={() => onImageOptions(undefined)} /> : null}
+      {imageOptions && onImageOptions ? <ImageOptions value={imageOptions} models={imageModels} model={imageModel} onModel={onImageModel} onChange={onImageOptions} onClose={() => onImageOptions(undefined)} /> : null}
       {uploadError && <ErrorNotice message={uploadError} onDismiss={onDismissUploadError} />}
       {slashSections.length > 0 && <SlashCommandList sections={slashSections} />}
 

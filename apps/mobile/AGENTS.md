@@ -47,8 +47,35 @@ Advanced MCP and agent workspace setup can open the matching web settings page.
   may use the network, and `src/lib/chat/useChatGeneration.ts` joins a reply
   already running and takes the saved message of one that ended out of sight.
   Chat completion invalidates the shared chat and message query keys.
+- `src/lib/storeReview.ts` decides when to ask for the system's rating prompt:
+  after a finished chat reply or agent turn, once the app has worked for the
+  person for a while, a few times a year at most. `src/lib/agents/turnReview.ts`
+  takes an agent turn's outcome from the session list. Its counts stay on the device. Both stores forbid
+  a question of our own before the prompt, and a button that opens it: the row
+  in About links to the store page instead.
 - Server-state hooks live under `src/lib/queries`; reusable keys are defined
   only in `src/lib/queries/keys.ts`.
+- The chat list, the project list, the model list, each opened chat's
+  messages, the agent list and each opened agent session are also kept on the
+  device (`src/lib/queries/deviceCache.ts`), in an `expo-sqlite` file scoped
+  to the server and account, so a screen draws the last answer while the
+  server is asked again. Only the query keys `savedOnDevice` names are kept:
+  add one only when its answer holds no credential, and raise `CACHE_VERSION`
+  when a saved answer changes shape. An answer equal to the copy is not
+  written again, which is what lets a polled list be kept. Signing out
+  deletes the file, since rows deleted from it would stay in its log, and
+  empties the image library's cache (`src/lib/imageCache.ts`), which holds
+  the images of the account's chats and agent sessions. A
+  chat's copy goes when the chat is deleted here, when the server answers 404
+  for it, or when the chat list no longer names it. A copy may be behind the
+  server, so a chat opened from one can be read but not acted on until the
+  server has answered (`useAwaitingServer`): sending, editing, regenerating,
+  voice and joining a running reply wait. If the answer differs, the screen
+  takes it in place (`src/lib/chat/chatSeed.ts`). Gate any new action that
+  builds on a chat's messages the same way. An agent session has no request
+  to restore it, so `useAgentSession` reads its copy before starting the
+  stream, which resumes from the saved cursor, and saves it at most once a
+  second while rows arrive and when the session is left.
 - Chat rendering and input behavior live under `src/components/chat`; the
   drawer and its project/chat mutations live under `src/components/drawer`.
 - `MarkdownBody` draws replies, reasoning, documents and agent messages with
@@ -132,6 +159,13 @@ replaces every part of the message being written with a new object, so rows
 drawn from parts compare them by content (`src/lib/equal.ts`), and handlers
 passed to memoized children go through `useStableEvent`.
 
+`metro.config.js` turns on inline requires for this repository's own modules
+(the app and the workspace packages), so each is evaluated when its code first
+runs instead of as the bundle loads. A module that has to run at launch for
+what it sets up, not for what it exports, needs an `import "x"` with no names
+in `src/app/_layout.tsx`. Libraries are left as published: several set
+themselves up while they are imported.
+
 `orientation` stays `portrait` in `app.json`. That keeps iPhones and Android
 phones in portrait from the launch screen on, while iPads rotate regardless.
 `plugins/withAndroidTabletRotation.js` lifts the lock on Android screens 600dp
@@ -147,6 +181,13 @@ native header moves its buttons aside by itself. Anything drawn in JavaScript
 at that corner (the drawer header's button, the drawer's first row) takes its
 offset from `useWindowControlsInset` in `src/lib/windowControls.ts`, which
 reads the local module in `modules/window-controls`.
+
+The platform HTTP clients would write the server's responses, chat text
+included, to a cache on disk that signing out does not reach: the shared URL
+cache on iOS (`Library/Caches`), React Native's client cache on Android
+(`cache/http-cache`). The local module in `modules/http-cache` turns both off
+when the app starts and deletes what earlier versions wrote. Do not give a
+client that talks to the server a cache on disk.
 
 Navigation headers and safe-area behavior are owned by Expo Router. Android
 drawer behavior currently relies on `predictiveBackGestureEnabled: false` in
