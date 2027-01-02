@@ -38,14 +38,13 @@ const mocks = vi.hoisted(() => ({
   listWorkspaceDirectory: vi.fn(),
   readWorkspaceFile: vi.fn(),
   readWorkspaceFileDiff: vi.fn(),
+  listWorkspaceChanges: vi.fn(),
   switchGitBranch: vi.fn(),
   createGitWorktree: vi.fn(),
   removeGitWorktree: vi.fn(),
-  createTurnChangeTracker: vi.fn(),
   deleteTurnSnapshots: vi.fn(),
   runSelfUpdate: vi.fn(),
   registryOptions: null as {
-    trackTurnChanges?: (descriptor: Record<string, unknown>) => unknown;
     runtimeExited?: (sessionId: string, runtime: unknown) => void | Promise<void>;
     sessionMoved?: (sessionId: string, runtime: unknown) => void | Promise<void>;
     saveQueuedMessages?: (
@@ -65,12 +64,12 @@ vi.mock("@overtchat/agent-runtime", async (importOriginal) => {
     switchAgentWorkspaceGitBranch: mocks.switchGitBranch,
     createAgentWorkspaceGitWorktree: mocks.createGitWorktree,
     removeAgentWorkspaceGitWorktree: mocks.removeGitWorktree,
-    createAgentTurnChangeTracker: mocks.createTurnChangeTracker,
     deleteAgentTurnSnapshots: mocks.deleteTurnSnapshots,
     workspaceFilesService: {
       listDirectory: mocks.listWorkspaceDirectory,
       readFile: mocks.readWorkspaceFile,
       readFileDiff: mocks.readWorkspaceFileDiff,
+      listChanges: mocks.listWorkspaceChanges,
     },
     AgentRuntimeRegistry: class {
       constructor(options: NonNullable<typeof mocks.registryOptions>) {
@@ -519,10 +518,50 @@ describe("connector daemon command identity", () => {
       "src/new.ts",
       "src/old.ts",
     );
+
     expect(events).toEqual(
       ["list-files", "read-file", "read-image", "read-diff"].map((requestId) =>
         expect.objectContaining({ type: "response", requestId, success: true }),
       ),
+    );
+
+    // A comparison other than the default reaches the host; the default
+    // keeps the call an older host script understands.
+    mocks.listWorkspaceChanges.mockResolvedValue({
+      compare: "all", base: null, files: [],
+      total: { files: 0, additions: 0, deletions: 0 }, truncated: false,
+    });
+    for (const [requestId, compare] of [["diff-all", "all"], ["diff-plain", "uncommitted"]]) {
+      await daemon.handle({
+        type: "request",
+        requestId,
+        request: {
+          type: "read_workspace_file_diff",
+          target: { transport: "local" },
+          root: "/srv/project",
+          path: "src/new.ts",
+          compare: compare as "all" | "uncommitted",
+        },
+      });
+    }
+    await daemon.handle({
+      type: "request",
+      requestId: "list-changes",
+      request: {
+        type: "list_workspace_changes",
+        target: { transport: "local" },
+        root: "/srv/project",
+        compare: "all",
+      },
+    });
+    expect(mocks.readWorkspaceFileDiff.mock.calls.slice(1)).toEqual([
+      [{ transport: "local" }, "/srv/project", "src/new.ts", undefined, "all"],
+      [{ transport: "local" }, "/srv/project", "src/new.ts", undefined],
+    ]);
+    expect(mocks.listWorkspaceChanges).toHaveBeenCalledWith(
+      { transport: "local" },
+      "/srv/project",
+      "all",
     );
     await daemon.stop();
     await timelines.close();
@@ -1867,7 +1906,7 @@ describe("connector daemon command identity", () => {
     await journal.close();
   });
 
-  it("tracks each session's turn changes in its own workspace, and removes a deleted workspace's snapshots", async () => {
+  it("takes no turn snapshots, and removes the ones a deleted workspace's sessions left", async () => {
     const { journal, timelines } = await openJournal();
     await journal.recordSession(session);
     await journal.recordSession({
@@ -1893,20 +1932,7 @@ describe("connector daemon command identity", () => {
       timelines,
     );
 
-    const tracker = { warm: vi.fn(), prepare: vi.fn(), finish: vi.fn() };
-    mocks.createTurnChangeTracker.mockReturnValue(tracker);
-    expect(
-      mocks.registryOptions?.trackTurnChanges?.({
-        target: { transport: "local" },
-        cwd: "/workspace",
-        sessionId: "session",
-      }),
-    ).toBe(tracker);
-    expect(mocks.createTurnChangeTracker).toHaveBeenCalledWith(
-      { transport: "local" },
-      "/workspace",
-      "session",
-    );
+    expect(mocks.registryOptions).not.toHaveProperty("trackTurnChanges");
 
     await daemon.handle({
       type: "request",

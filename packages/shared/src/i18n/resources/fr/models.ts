@@ -3,8 +3,7 @@ import type { Translation } from "../../catalog";
 export const models: Translation["models"] = {
   page: {
     title: "Modèles",
-    description:
-      "Gérez les modèles de chat, d’image et de tâches en arrière-plan. Un seul modèle d’image peut être activé à la fois.",
+    description: "Gérez les modèles de chat, d’image et de tâches en arrière-plan.",
     addModel: "Ajouter un modèle",
     searchPlaceholder: "Rechercher des modèles",
     configuredCount: "Configurés : {{count}}",
@@ -27,9 +26,16 @@ export const models: Translation["models"] = {
     sameAsChatModel: "Identique au modèle de chat",
     notInChat: "Absent des chats",
   },
+  images: {
+    title: "Images",
+    description: "Les chats créent et modifient des images avec les modèles d’image activés.",
+    defaultTitle: "Modèle d’image par défaut",
+    defaultDescription: "Utilisé tant qu’aucun autre modèle d’image n’est choisi dans un chat.",
+  },
   item: {
     taskBadge: "Tâche",
     imageBadge: "Image",
+    imageDefaultBadge: "Par défaut",
     moveUpTitle: "Déplacer vers le haut",
     moveUpLabel: "Déplacer {{label}} vers le haut",
     moveDownTitle: "Déplacer vers le bas",
@@ -60,6 +66,8 @@ export const models: Translation["models"] = {
     deleteFailed: "Impossible de supprimer le modèle",
     taskModelUpdateFailed: "Impossible de mettre à jour le modèle de tâches",
     taskModelUnchanged: "Le modèle de tâches n’a pas été modifié.",
+    imageDefaultUpdateFailed: "Impossible de mettre à jour le modèle d’image par défaut",
+    imageDefaultUnchanged: "Le modèle d’image par défaut n’a pas été modifié.",
     saved: "Modèle enregistré",
     created: "Modèle créé",
     createdSeveral_one: "{{count}} modèle ajouté",
@@ -170,13 +178,12 @@ export const models: Translation["models"] = {
     testConnectionTextOnly:
       "Envoyez une courte requête textuelle avec les paramètres de connexion actuels.",
     imageAvailabilityTitle: "Disponibilité de l’image",
-    imageAvailabilityDescription:
-      "Un seul modèle d’image peut être activé à la fois. Activer ce modèle désactive le modèle d’image précédent.",
+    imageAvailabilityDescription: "Chaque modèle d’image activé peut être choisi dans un chat.",
     chatAvailabilityTitle: "Disponibilité en chat",
     chatAvailabilityDescription:
       "Comment ce modèle apparaît aux utilisateurs des chats.",
     displayNameTitle: "Nom affiché",
-    displayNameImageDescription: "Affiché dans les paramètres des modèles.",
+    displayNameImageDescription: "Affiché dans les paramètres des modèles et dans le choix du modèle d’image.",
     displayNameChatDescription: "Affiché dans le sélecteur de modèle du chat.",
     displayNamePlaceholder: "Affiché dans le sélecteur",
     credentialsTitle: "Identifiants",
@@ -194,6 +201,10 @@ export const models: Translation["models"] = {
       "Désactivez cette option pour conserver ce modèle sans l’afficher dans les chats.",
     disableModelLabel: "Désactiver le modèle",
     enableModelLabel: "Activer le modèle",
+    imageModelTitle: "Modèle d’image",
+    imageModelDescription:
+      "Les chats sur ce modèle créent et modifient leurs images avec lui tant qu’aucun autre n’est choisi dans le chat.",
+    imageModelDefault: "Modèle d’image par défaut",
     usageCostTitle: "Coût d’utilisation",
     usageCostOpenRouter:
       "L’utilisation du chat enregistre chaque image au tarif indiqué par OpenRouter.",
@@ -520,8 +531,6 @@ export const models: Translation["models"] = {
     editor: {
       notFound: "Ce modèle n’existe plus.",
       availabilityTitle: "Disponibilité",
-      imageAvailabilityDescription:
-        "Activer ce modèle d’image désactive l’autre modèle d’image.",
       connectionDescription:
         "Les modèles configurés sont partagés par tout le monde sur ce serveur.",
       endpointHint: "Adresse joignable depuis votre serveur OvertChat.",

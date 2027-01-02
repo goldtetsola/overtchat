@@ -1,8 +1,7 @@
 export const models = {
   page: {
     title: "Modelle",
-    description:
-      "Verwalte Modelle für Chats, Bilder und Hintergrundaufgaben. Es kann immer nur ein Bildmodell aktiv sein.",
+    description: "Verwalte Modelle für Chats, Bilder und Hintergrundaufgaben.",
     addModel: "Modell hinzufügen",
     searchPlaceholder: "Modelle durchsuchen",
     configuredCount: "{{count}} konfiguriert",
@@ -22,9 +21,16 @@ export const models = {
     sameAsChatModel: "Wie Chat-Modell",
     notInChat: "Nicht im Chat",
   },
+  images: {
+    title: "Bilder",
+    description: "Chats erstellen und bearbeiten Bilder mit den aktivierten Bildmodellen.",
+    defaultTitle: "Standard-Bildmodell",
+    defaultDescription: "Wird verwendet, solange in einem Chat kein anderes Bildmodell ausgewählt ist.",
+  },
   item: {
     taskBadge: "Aufgabe",
     imageBadge: "Bild",
+    imageDefaultBadge: "Standard",
     moveUpTitle: "Nach oben",
     moveUpLabel: "{{label}} nach oben verschieben",
     moveDownTitle: "Nach unten",
@@ -55,6 +61,8 @@ export const models = {
     deleteFailed: "Modell konnte nicht gelöscht werden",
     taskModelUpdateFailed: "Aufgabenmodell konnte nicht aktualisiert werden",
     taskModelUnchanged: "Das Aufgabenmodell wurde nicht geändert.",
+    imageDefaultUpdateFailed: "Standard-Bildmodell konnte nicht aktualisiert werden",
+    imageDefaultUnchanged: "Das Standard-Bildmodell wurde nicht geändert.",
     saved: "Modell gespeichert",
     created: "Modell erstellt",
     createdSeveral_one: "{{count}} Modell hinzugefügt",
@@ -160,12 +168,11 @@ export const models = {
     testConnectionTextOnly:
       "Sende eine kurze Textanfrage mit den aktuellen Verbindungseinstellungen.",
     imageAvailabilityTitle: "Bildverfügbarkeit",
-    imageAvailabilityDescription:
-      "Es kann jeweils ein Bildmodell aktiviert sein. Wenn du dieses Modell aktivierst, wird das vorherige Bildmodell deaktiviert.",
+    imageAvailabilityDescription: "In einem Chat kann jedes aktivierte Bildmodell ausgewählt werden.",
     chatAvailabilityTitle: "Chat-Verfügbarkeit",
     chatAvailabilityDescription: "Wie dieses Modell Personen im Chat angezeigt wird.",
     displayNameTitle: "Anzeigename",
-    displayNameImageDescription: "Wird in den Modelleinstellungen angezeigt.",
+    displayNameImageDescription: "Wird in den Modelleinstellungen und bei der Auswahl des Bildmodells angezeigt.",
     displayNameChatDescription: "Wird in der Modellauswahl im Chat angezeigt.",
     displayNamePlaceholder: "Wird in der Auswahl angezeigt",
     credentialsTitle: "Anmeldedaten",
@@ -182,6 +189,10 @@ export const models = {
       "Deaktivieren, um dieses Modell gespeichert zu lassen, ohne es im Chat anzuzeigen.",
     disableModelLabel: "Modell deaktivieren",
     enableModelLabel: "Modell aktivieren",
+    imageModelTitle: "Bildmodell",
+    imageModelDescription:
+      "Chats mit diesem Modell erstellen und bearbeiten Bilder damit, solange im Chat kein anderes ausgewählt ist.",
+    imageModelDefault: "Standard-Bildmodell",
     usageCostTitle: "Nutzungskosten",
     usageCostOpenRouter:
       "Die Chat-Nutzung erfasst jedes Bild mit der von OpenRouter gemeldeten Gebühr.",
@@ -473,8 +484,6 @@ export const models = {
     editor: {
       notFound: "Modell existiert nicht mehr.",
       availabilityTitle: "Verfügbarkeit",
-      imageAvailabilityDescription:
-        "Wenn du dieses Bildmodell aktivierst, wird das andere Bildmodell deaktiviert.",
       connectionDescription:
         "Konfigurierte Modelle werden von allen auf diesem Server gemeinsam verwendet.",
       endpointHint: "Adresse, die von deinem OvertChat-Server erreichbar ist.",

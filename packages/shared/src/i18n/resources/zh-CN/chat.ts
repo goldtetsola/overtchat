@@ -434,6 +434,7 @@ export const chat: Translation["chat"] = {
   },
   image: {
     createTitleWithModel: "生成图片 · {{model}}",
+    modelAria: "图像模型",
     sizeLabel: "尺寸",
     sizeConfigured: "尺寸：{{size}}",
     backendDefault: "后端默认",
@@ -847,6 +848,7 @@ export const chat: Translation["chat"] = {
       saveFailed: "无法保存图片",
       sizeOption: "图片尺寸：{{size}}",
       qualityOption: "图片画质：{{quality}}",
+      modelOption: "图像模型：{{model}}",
     },
     memory: {
       manageMemories: "管理记忆",

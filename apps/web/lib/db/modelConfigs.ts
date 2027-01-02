@@ -17,6 +17,7 @@ import type {
 } from "@/lib/model-config/schema";
 import { readReasoningOverride } from "@/lib/model-config/reasoning-override";
 import { removeModelFromRouters } from "@/lib/db/modelRouters";
+import { defaultImageModel } from "@overtchat/shared/admin-settings";
 
 export type { ModelConfigInput };
 export type ModelConfigRow = typeof modelConfigs.$inferSelect;
@@ -60,6 +61,8 @@ export function toAdminModelConfig(row: ModelConfigRow): AdminModelConfig {
     toolCallingEnabled: row.toolCallingEnabled,
     enabled: row.enabled,
     taskModel: row.taskModel,
+    imageDefault: row.imageDefault,
+    imageModelId: row.imageModelId,
     credentialScope: row.credentialScope,
     ...(row.router ? { router: row.router } : {}),
     sortOrder: row.sortOrder,
@@ -172,35 +175,75 @@ export function setTaskModelConfig(id: string | null): SetTaskModelResult {
   });
 }
 
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/**
+ * An enabled image model saved while none is marked becomes the default, so
+ * the default stays put when the list is reordered or another one is enabled.
+ */
+function markFirstImageDefault(tx: Tx, row: ModelConfigRow): ModelConfigRow {
+  if (row.modelType !== "image" || !row.enabled) return row;
+  const marked = tx
+    .select({ id: modelConfigs.id })
+    .from(modelConfigs)
+    .where(eq(modelConfigs.imageDefault, true))
+    .get();
+  if (marked) return row;
+  return tx
+    .update(modelConfigs)
+    .set({ imageDefault: true })
+    .where(eq(modelConfigs.id, row.id))
+    .returning()
+    .get();
+}
+
+/**
+ * A chat model's image model as it is saved: one that is not an image model,
+ * or no longer exists, is saved as none. Undefined leaves the stored one.
+ */
+function savedImageModelId(
+  tx: Tx,
+  id: string | null | undefined,
+): string | null | undefined {
+  if (!id) return id;
+  const target = tx
+    .select({ modelType: modelConfigs.modelType })
+    .from(modelConfigs)
+    .where(eq(modelConfigs.id, id))
+    .get();
+  return target?.modelType === "image" ? id : null;
+}
+
+/** Chat models that preferred this image model follow the default again. */
+function clearImageModelChoices(tx: Tx, imageModelId: string): void {
+  tx.update(modelConfigs)
+    .set({ imageModelId: null })
+    .where(eq(modelConfigs.imageModelId, imageModelId))
+    .run();
+}
+
 export async function createModelConfig(
   input: ModelConfigInput,
 ): Promise<ModelConfigRow> {
-  return db.transaction((tx) => {
-    if (input.modelType === "image" && input.enabled) {
-      tx.update(modelConfigs)
-        .set({ enabled: false, updatedAt: new Date() })
-        .where(
-          and(
-            eq(modelConfigs.modelType, "image"),
-            eq(modelConfigs.enabled, true),
-          ),
-        )
-        .run();
-    }
-    return tx
-      .insert(modelConfigs)
-      .values({
-        id: crypto.randomUUID(),
-        ...input,
-        sortOrder:
-          (tx
-            .select({ last: max(modelConfigs.sortOrder) })
-            .from(modelConfigs)
-            .get()?.last ?? -1) + 1,
-      })
-      .returning()
-      .get();
-  });
+  return db.transaction((tx) =>
+    markFirstImageDefault(
+      tx,
+      tx
+        .insert(modelConfigs)
+        .values({
+          id: crypto.randomUUID(),
+          ...input,
+          imageModelId: savedImageModelId(tx, input.imageModelId),
+          sortOrder:
+            (tx
+              .select({ last: max(modelConfigs.sortOrder) })
+              .from(modelConfigs)
+              .get()?.last ?? -1) + 1,
+        })
+        .returning()
+        .get(),
+    ),
+  );
 }
 
 /**
@@ -218,6 +261,7 @@ export function createModelConfigs(inputs: ModelConfigInput[]): ModelConfigRow[]
         .values({
           id: crypto.randomUUID(),
           ...input,
+          imageModelId: savedImageModelId(tx, input.imageModelId),
           sortOrder: last + 1 + index,
         })
         .returning()
@@ -241,53 +285,83 @@ export async function updateModelConfig(
     // A router sends turns to chat models, so one that becomes an image model
     // leaves its routers as a deleted model would.
     if (input.modelType === "image") removeModelFromRouters(tx, id);
-    if (input.modelType === "image" && input.enabled) {
-      tx.update(modelConfigs)
-        .set({ enabled: false, updatedAt: new Date() })
-        .where(
-          and(
-            eq(modelConfigs.modelType, "image"),
-            eq(modelConfigs.enabled, true),
-          ),
-        )
-        .run();
-    }
-    return (
-      tx
-        .update(modelConfigs)
-        .set({
-          ...input,
-          ...(input.modelType === "image" || input.credentialScope === "user"
-            ? { taskModel: false }
-            : {}),
-          updatedAt: new Date(),
-        })
-        .where(eq(modelConfigs.id, id))
-        .returning()
-        .get() ?? null
-    );
+    // A model that is no longer an image model cannot be one's image model.
+    else clearImageModelChoices(tx, id);
+    const updated = tx
+      .update(modelConfigs)
+      .set({
+        ...input,
+        ...(input.modelType === "image" || input.credentialScope === "user"
+          ? { taskModel: false }
+          : {}),
+        ...(input.modelType === "image" ? {} : { imageDefault: false }),
+        // An image model that becomes a chat model cannot name itself.
+        imageModelId: savedImageModelId(
+          tx,
+          input.imageModelId === id ? null : input.imageModelId,
+        ),
+        updatedAt: new Date(),
+      })
+      .where(eq(modelConfigs.id, id))
+      .returning()
+      .get();
+    return updated ? markFirstImageDefault(tx, updated) : null;
   });
 }
 
-export function getImageModelConfig(): ModelConfigRow | null {
-  return (
-    db
+/** The image models chats can use, the default first, then in list order. */
+export function listImageModelConfigs(): ModelConfigRow[] {
+  const enabled = db
+    .select()
+    .from(modelConfigs)
+    .where(
+      and(eq(modelConfigs.modelType, "image"), eq(modelConfigs.enabled, true)),
+    )
+    .orderBy(asc(modelConfigs.sortOrder), asc(modelConfigs.label))
+    .all();
+  const first = defaultImageModel(enabled);
+  return first ? [first, ...enabled.filter((row) => row !== first)] : [];
+}
+
+export type SetDefaultImageModelResult =
+  | { status: "updated"; modelConfig: ModelConfigRow }
+  | { status: "not_found" }
+  | { status: "disabled" };
+
+/** Marks the image model chats use when nothing else names one. */
+export function setDefaultImageModelConfig(
+  id: string,
+): SetDefaultImageModelResult {
+  return db.transaction((tx) => {
+    const target = tx
       .select()
       .from(modelConfigs)
-      .where(
-        and(
-          eq(modelConfigs.modelType, "image"),
-          eq(modelConfigs.enabled, true),
-        ),
-      )
+      .where(eq(modelConfigs.id, id))
       .limit(1)
-      .get() ?? null
-  );
+      .get();
+    if (!target || target.modelType !== "image") return { status: "not_found" };
+    if (!target.enabled) return { status: "disabled" };
+
+    tx.update(modelConfigs)
+      .set({ imageDefault: false, updatedAt: new Date() })
+      .where(eq(modelConfigs.imageDefault, true))
+      .run();
+    const updated = tx
+      .update(modelConfigs)
+      .set({ imageDefault: true, updatedAt: new Date() })
+      .where(eq(modelConfigs.id, target.id))
+      .returning()
+      .get();
+    return updated
+      ? { status: "updated", modelConfig: updated }
+      : { status: "not_found" };
+  });
 }
 
 export async function deleteModelConfig(id: string): Promise<void> {
   db.transaction((tx) => {
     removeModelFromRouters(tx, id);
+    clearImageModelChoices(tx, id);
     tx.delete(modelConfigs).where(eq(modelConfigs.id, id)).run();
   });
 }

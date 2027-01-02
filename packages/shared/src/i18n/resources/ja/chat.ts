@@ -438,6 +438,7 @@ export const chat: Translation["chat"] = {
   },
   image: {
     createTitleWithModel: "画像を生成 · {{model}}",
+    modelAria: "画像モデル",
     sizeLabel: "サイズ",
     sizeConfigured: "サイズ: {{size}}",
     backendDefault: "バックエンドのデフォルト",
@@ -859,6 +860,7 @@ export const chat: Translation["chat"] = {
       saveFailed: "画像を保存できませんでした",
       sizeOption: "画像サイズ: {{size}}",
       qualityOption: "画質: {{quality}}",
+      modelOption: "画像モデル: {{model}}",
     },
     memory: {
       manageMemories: "メモリを管理",

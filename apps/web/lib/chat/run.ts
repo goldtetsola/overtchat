@@ -228,6 +228,7 @@ export async function runChat(
     gmailEnabled = false,
     calendarEnabled = false,
     imageGeneration,
+    imageModelId,
     timeZone,
     chatId,
     projectId,
@@ -537,6 +538,9 @@ export async function runChat(
     messages,
     supportsImageInput,
     options: imageGeneration,
+    modelId: imageModelId,
+    // The preference is the model the chat is on, which a router stays.
+    preferredModelId: storedModelConfig.imageModelId,
     onUsage: (usage) => { imageUsage.push(usage); },
   });
   const imageToolsEnabled =
